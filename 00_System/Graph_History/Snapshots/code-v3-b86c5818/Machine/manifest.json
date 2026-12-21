@@ -1,0 +1,45 @@
+{
+  "created": "2026-12-21",
+  "entities_fingerprint": "b07c13cceb1ed5a74993cc22dc273ba43073d2339185986eb815847349369906",
+  "excluded": 666,
+  "files": {
+    "entities.jsonl": "b07c13cceb1ed5a74993cc22dc273ba43073d2339185986eb815847349369906",
+    "extraction-warnings.jsonl": "0ae4e3e1bf38e7a777042b0cac19d62b6a6dddf75329e9d386af6e41c1021f77",
+    "relations.jsonl": "4b5939ddc89e43ca524ed7d7097c7b42eb79fa4124981478cda7e1c076422bcb",
+    "risks.jsonl": "bb598f8f6096ea61417d274d9407fb68b580ae8361392bd36fc7a2c825b0fdca",
+    "source-files.jsonl": "cb48af2e3249a9cab8e2d76e7afd22e0e1dd7a2f3968a072e133269789affa38",
+    "v1-to-v3-diff.json": "a921b4724d0407c89a2b1a16b324a9b1d85daad60ce8534d3d5cca5999a0fcd1"
+  },
+  "groups": {
+    "out_of_scope": 98,
+    "source": 494,
+    "tests": 314,
+    "third_party": 254,
+    "third_party_metadata": 1
+  },
+  "included": 495,
+  "relations_fingerprint": "4b5939ddc89e43ca524ed7d7097c7b42eb79fa4124981478cda7e1c076422bcb",
+  "scale_summary": {
+    "entities": 366,
+    "messages": 52,
+    "nodes": 65,
+    "packages": 27,
+    "relations": 728,
+    "risks": 28,
+    "service_endpoints": 74,
+    "services": 31,
+    "topics": 117
+  },
+  "schema_version": 3,
+  "snapshot_id": "code-v3-b86c5818",
+  "snapshot_status": "candidate",
+  "source_branch": "test",
+  "source_commit": "b86c581815f850c3acc51bd339d61b6c41476543",
+  "source_repo": "agv-push-robot-ackerman-new",
+  "source_tree": "b248b9c6c2652e33a08076ebe10e30cee4c1be95",
+  "test_files": 348,
+  "third_party_files": 255,
+  "tracked": 1161,
+  "updated": "2026-12-21",
+  "warnings": 12
+}

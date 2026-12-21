@@ -1,0 +1,12 @@
+{"kind":"dynamic_endpoint","line":135,"path":"src/agv_execution/src/motion_arbiter_node.cpp","predicate":"subscribes","updated":"2026-12-21"}
+{"kind":"dynamic_endpoint","line":2009,"path":"src/agv_mqtt_bridge/scripts/agv_mqtt_bridge.py","predicate":"subscribes","updated":"2026-12-21"}
+{"kind":"dynamic_endpoint","line":2034,"path":"src/agv_mqtt_bridge/scripts/agv_mqtt_bridge.py","predicate":"subscribes","updated":"2026-12-21"}
+{"kind":"dynamic_endpoint","line":281,"path":"src/agv_navigation/src/staged_navigation_erpm_odom_observer_node.cpp","predicate":"subscribes","updated":"2026-12-21"}
+{"kind":"dynamic_endpoint","line":34,"path":"src/safety_supervisor/src/reset_button_node.cpp","predicate":"subscribes","updated":"2026-12-21"}
+{"kind":"dynamic_endpoint","line":357,"path":"src/agv_navigation/src/staged_navigation_manager_node.cpp","predicate":"subscribes","updated":"2026-12-21"}
+{"kind":"dynamic_endpoint","line":360,"path":"src/safety_supervisor/src/safety_supervisor_node.cpp","predicate":"subscribes","updated":"2026-12-21"}
+{"kind":"dynamic_endpoint","line":525,"path":"src/trajectory_recorder/scripts/runtime_rosgraph_audit.py","predicate":"subscribes","updated":"2026-12-21"}
+{"kind":"dynamic_endpoint","line":54,"path":"src/me3_lift_controller/src/lift_execution_supervisor_node.cpp","predicate":"provides_services","updated":"2026-12-21"}
+{"kind":"dynamic_endpoint","line":56,"path":"src/me3_lift_controller/src/lift_execution_supervisor_node.cpp","predicate":"provides_services","updated":"2026-12-21"}
+{"kind":"dynamic_endpoint","line":58,"path":"src/me3_lift_controller/src/lift_execution_supervisor_node.cpp","predicate":"provides_services","updated":"2026-12-21"}
+{"kind":"dynamic_endpoint","line":59,"path":"src/agv_simulation/tools/run_wall_pid_gazebo.py","predicate":"publishes","updated":"2026-12-21"}

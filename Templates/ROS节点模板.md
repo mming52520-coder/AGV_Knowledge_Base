@@ -18,7 +18,7 @@ launches: []
 source_scope:
 source_snapshot:
 source_paths: []
-updated: {{date}}
+updated: "{{date}}"
 tags: [AGV, ROS, Node]
 ---
 
