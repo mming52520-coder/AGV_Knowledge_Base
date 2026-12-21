@@ -11,15 +11,18 @@ import yaml
 
 from build_agent_index import CHAINS, build
 from common import (BASE, COMMIT, DIFF, FROZEN, HISTORY, INDEX, PROTECTED, TARGET, TREE,
-                    dump, fingerprint, git, iso, load, rows, scale, sha, signature, uid,
-                    verify_baseline, verify_machine)
+                    dump, fingerprint, frontmatter, git, iso, load, read_register, require,
+                    rows, scale, sha, signature, uid, verify_baseline, verify_candidate)
 from diff_snapshots import compare
+from promote_snapshot import LEDGER, pending_items, review_items
+from sync_ros_dual_zone import PILOT, REGISTRY, plan, update_zone
 
 NAV = [HISTORY + "/当前推荐快照.md", HISTORY + "/_index.md", "研发图谱工作台.md"]
 PAGES = {"_index.md", "实体差异.md", "关系差异.md", "迁移与分解.md", "风险与复核.md"}
 V2_ONLY = set("agv_bringup agv_safety agv_decision agv_perception agv_state_estimation agv_telemetry agv_legacy".split())
 # Canonical bytes of protected directories at the agreed vault baseline.
 SEALED = "35f76aa29850ff9a4f164e5869b56dc0d9043459c928aa21e8904688bde5d8c2"
+STAGE2 = "refs/tags/kb-stage2-v3-candidate"
 SECRETS = {
     "endpoint": r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])|(?:mqtts?|wss?|https?|rtsp)://[\w-]+"
                 r"|\b(?i:[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|cn|net|org|io|cloud|local)\b)",
@@ -28,11 +31,6 @@ SECRETS = {
                  |\b(?:gh[pousr]_|github_pat_|sk-)[\w-]{14,}|\bBearer\s+[\w.-]+""",
     "local_path": r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/]|/(?:home|Users)/[^/\s]+/",
 }
-
-
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
 
 
 def scan(text):
@@ -44,24 +42,54 @@ def scan(text):
     return findings
 
 
-def tree_hash(root, paths):
-    return sha("".join(f"{sha(p.read_bytes())} *{p.relative_to(root)}\n"
+def tree_hash(root, paths, originals=None):
+    originals = originals or {}
+    return sha("".join(f"{sha(originals[p] if p in originals else p.read_bytes())} *{p.relative_to(root)}\n"
                        for p in sorted(paths)).encode())
-
-
-def frontmatter(text):
-    if not text.startswith("---\n"):
-        return {}, "", text
-    end = re.search(r"(?m)^---[ \t]*$", text[4:])
-    require(end, "unterminated frontmatter")
-    raw = text[4:4 + end.start()]
-    data = yaml.safe_load(raw) or {}
-    require(isinstance(data, dict), "frontmatter must be a mapping")
-    return data, raw, text[4 + end.end():]
 
 
 def check_date(value):
     require(isinstance(value, str) and iso(value) == value, "invalid updated date")
+
+
+def check_registry(path, diff, baseline, target):
+    data = read_register(path)
+    require(data["baseline_snapshot"] == BASE and
+            data["source_path"] == f"{HISTORY}/Snapshots/{TARGET}/Machine/{DIFF}", "registry source drift")
+    old = {uid(r): r for r in baseline}
+    new = {uid(r): r for r in target}
+    topics, packages = [], []
+    for match in diff["matched"]:
+        a, b = match["baseline_uid"], match["logical_entity_uid"]
+        one, two = old[a]["semantic"], new[b]["semantic"]
+        if match["match_method"] == "strong_key" and two.get("interface_kind") == "topic":
+            topics.append(dict(v1_uid=a, v3_uid=b, match_method="strong_key", ros_name=two["ros_name"]))
+        if old[a]["type"] == "ros_package" and not one.keys() & two.keys():
+            packages.append(dict(package=two["name"], entity_uid=a))
+    unaligned = [dict(v1_uid=k, path=old[k]["path"], v1_review=old[k]["review"],
+                      disposition="retain_v1_page_do_not_delete")
+                 for k in diff["removed"] if k not in diff["scope_change"]]
+    migrations, owners = diff["migrations"], diff["manual_review"]
+    verified = sum(r["v1_review"] == "verified" for r in unaligned)
+    require((len(topics), len(packages), len(migrations), len(owners), len(unaligned), verified)
+            == (5, 7, 13, 1, 34, 22) and owners[0]["reason"] == "ownership_change", "registry source counts")
+
+    def reconcile(group, expected, manual=()):
+        records = data[group]
+        require(isinstance(records, list) and len(records) == len(expected), "registry count " + group)
+        for item in expected:
+            found = [r for r in records if item.items() <= r.items()]
+            require(len(found) == 1 and set(manual) <= found[0].keys(), "registry mismatch " + group)
+            if found[0].get("review_date") is not None:
+                check_date(found[0]["review_date"])
+
+    reconcile("topic_uid_mappings", topics)
+    reconcile("matched_packages_scope_review", packages, ("status",))
+    manual = ("vehicle_scope", "reviewer", "review_date", "decision_note")
+    reconcile("migration_and_ownership_candidates", migrations + owners, ("review_status", *manual))
+    reconcile("unaligned_v1_code_entities", unaligned, ("classification", *manual))
+    return dict(topics=len(topics), packages=len(packages), migrations=len(migrations), ownership=len(owners),
+                unaligned=len(unaligned), verified=verified)
 
 
 class Vault:
@@ -178,10 +206,22 @@ class Vault:
         digest = tree_hash(bundle, [p for p in bundle.rglob("*") if p.is_file() and p != tree])
         require(digest == tree.read_text("utf-8").strip(), "bundle tree")
         v1 = verify_baseline(self.base)
-        protected = [p for p in self.files.values() if any(p.is_relative_to(self.root / d) for d in PROTECTED)]
-        require(not any(p.is_symlink() for p in protected) and tree_hash(self.root, protected) == SEALED,
-                "protected assets changed")
-        return dict(protected=len(protected), tools=len(entries), bundle_tree=digest, v1_entities=v1["entity_count"])
+        # Include dangling links and directory links that the Markdown inventory omits.
+        protected = [p for d in PROTECTED for p in (self.root / d).rglob("*") if p.is_symlink() or not p.is_dir()]
+        originals = {}
+        # Exercise the CLI dry-run planner on disk, then independently replay first insertion on the tag.
+        for name, before, after, _, summary in plan(self.root, self.machine, self.history / REGISTRY, PILOT):
+            require(before == after, "pilot dry-run diff " + name)
+            original = git(self.root, "show", STAGE2 + ":" + name)
+            expected, _ = update_zone(original.decode("utf-8"), summary)
+            require(before.encode("utf-8") == expected.encode("utf-8"), "pilot outside bytes or position " + name)
+            originals[self.root / name] = original
+        require(all(p.is_file() and p.resolve() == p for p in protected)
+                and tree_hash(self.root, protected, originals) == SEALED, "protected assets changed")
+        ros = sum(p.is_relative_to(self.root / "03_ROS") for p in protected)
+        return dict(protected=len(protected), tools=len(entries), bundle_tree=digest, v1_entities=v1["entity_count"],
+                    permanent_files=len(protected)-ros, locked_ros=ros-len(originals), pilot=len(originals),
+                    outside_changes=0, dry_run_diffs=0, sealed=SEALED)
 
     def V4(self):
         result = subprocess.check_output(["rg", "--files", "--hidden", "--no-config", "--no-ignore-vcs", "-0"],
@@ -198,7 +238,7 @@ class Vault:
             matches = {n for n in self.files if fnmatchcase(n, rule + ("*" if rule.endswith("/") else ""))}
             require(matches and not visible.intersection(matches), "visible noise " + rule)
             blocked.update(matches)
-        required = {INDEX, HISTORY + "/current.json", *NAV}
+        required = {INDEX, HISTORY + "/current.json", HISTORY + "/" + REGISTRY, HISTORY + "/" + LEDGER, *NAV}
         required.update(n for n in self.md if n.startswith(("00_System/Decisions/ADR-", HISTORY + "/Changes/"))
                         and "/Entities/" not in n)
         require(required <= visible, "hidden navigation " + dump(sorted(required-visible)))
@@ -211,10 +251,12 @@ class Vault:
         changed.update(n for n, p in self.files.items() if p.is_relative_to(self.snapshot)
                        or p.is_relative_to(self.changes) or n.startswith("tools/graph_v3/")
                        or n in (INDEX, *NAV, "AGENTS.md", "CLAUDE.md", ".rgignore", HISTORY + "/current.json"))
+        changed.update((*PILOT, HISTORY + "/" + REGISTRY, HISTORY + "/" + LEDGER))
         errors = []
         checked = 0
         for name in sorted(changed):
-            if "__pycache__" in Path(name).parts or any(name.startswith(d + "/") for d in PROTECTED):
+            if "__pycache__" in Path(name).parts or (name not in PILOT and
+                                                     any(name.startswith(d + "/") for d in PROTECTED)):
                 continue
             checked += 1
             raw = self.files[name].read_bytes()
@@ -260,11 +302,8 @@ class Vault:
                     prior_stage_references=references)
 
     def V7(self):
-        manifest = verify_machine(self.machine)
-        require(manifest["snapshot_id"] == self.target and manifest["snapshot_status"] == "candidate"
-                and manifest["source_commit"] == COMMIT and manifest["source_tree"] == TREE
-                and manifest["source_branch"] == "test" and manifest["source_repo"] == "agv-push-robot-ackerman-new",
-                "source drift")
+        manifest = verify_candidate(self.machine)
+        require(manifest["snapshot_id"] == self.target, "snapshot ID drift")
         require({p.name for p in self.changes.iterdir()} == PAGES and
                 {p.name for p in self.snapshot.iterdir()} == {"Machine", "V3快照说明.md"} and
                 {p.name for p in self.machine.iterdir()} == set(manifest["files"]) | {"manifest.json"}
@@ -296,14 +335,21 @@ class Vault:
         require(any(e["semantic"].get("ros_name") == "agv_interfaces/DriveCommand" and
                     "bool manual_control" in e["semantic"]["fields"] for e in entities), "DriveCommand")
         diff = load(self.machine / DIFF)
-        expected = compare(rows(self.base / "entities.jsonl"), entities, rows(self.base / "relations.jsonl"), edges)
+        old = rows(self.base / "entities.jsonl")
+        expected = compare(old, entities, rows(self.base / "relations.jsonl"), edges)
         require(all(diff[k] == v for k, v in expected.items()) and diff["baseline_snapshot"] == BASE
                 and diff["target_snapshot"] == self.target and diff["target_hash"] == manifest["entities_fingerprint"]
                 and diff["baseline_hash"] == load(self.base / "manifest.json")["snapshot_fingerprint"], "diff drift")
         index = self.root / INDEX
         require(index.stat().st_size < 100000 and load(index) == build(manifest, entities, edges, risks), "index drift")
+        registry = check_registry(self.history / REGISTRY, diff, old, entities)
+        items = review_items(self.history, self.machine)
+        ledger = Counter(k[0] for k in items)
         return dict(**stats, tracked=len(files), warnings=len(warnings), index_bytes=index.stat().st_size,
-                    v2_packages=0, diff=diff["counts"])
+                    v2_packages=0, diff=diff["counts"], registry=registry, ledger=dict(
+                        architecture=ledger["A"], risks=ledger["R"], warnings=ledger["W"],
+                        open=sum(r["review_status"].startswith("open") for r in items.values()),
+                        pending_gate=len(pending_items(items))))
 
     def V8(self):
         index = load(self.root / INDEX)

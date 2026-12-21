@@ -7,6 +7,8 @@ import subprocess
 from datetime import date
 from pathlib import Path
 
+import yaml
+
 HISTORY = "00_System/Graph_History"
 BASE = "code-v1-e8a1b3d"
 FROZEN = "code-v2-aef23b8c-wt-03fcd3118087"
@@ -134,3 +136,49 @@ def signature(edges):
 def ros_name(name):
     if name and re.fullmatch(r"/?[A-Za-z_][\w/]*", name, re.ASCII):
         return "/" + name.lstrip("/")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def frontmatter(text):
+    if not text.startswith("---\n"):
+        return {}, "", text
+    end = re.search(r"(?m)^---[ \t]*$", text[4:])
+    require(end, "unterminated frontmatter")
+    raw = text[4:4 + end.start()]
+    data = yaml.safe_load(raw) or {}
+    require(isinstance(data, dict), "frontmatter must be a mapping")
+    return data, raw, text[4 + end.end():]
+
+
+class RegisterLoader(yaml.SafeLoader):
+    """Never let a duplicate key silently replace a decision or identity."""
+
+    def construct_mapping(self, node, deep=False):
+        result = super().construct_mapping(node, deep)
+        require(len(result) == len(node.value), "duplicate YAML key")
+        return result
+
+
+def read_register(path):
+    text = path.read_bytes().decode("utf-8")
+    data = yaml.load(text, Loader=RegisterLoader)
+    require(isinstance(data, dict) and data.get("target_snapshot") == TARGET, "wrong register " + path.name)
+    require(isinstance(data.get("updated"), str) and f'updated: "{iso(data["updated"])}"' in text,
+            "invalid register date " + path.name)
+    return data
+
+
+def verify_candidate(machine):
+    # Pin the approved Stage 2 manifest as well as checking each file it lists.
+    require(sha((machine / "manifest.json").read_bytes()) ==
+            "e6cb723036fd2cce5e3ed8f2b563169ff562863869377522ba85de7d4a21a1d5", "Stage 2 manifest drift")
+    manifest = verify_machine(machine)
+    require(manifest["snapshot_id"] == TARGET and manifest["snapshot_status"] == "candidate"
+            and manifest["source_commit"] == COMMIT and manifest["source_tree"] == TREE
+            and manifest["source_branch"] == "test" and manifest["source_repo"] == "agv-push-robot-ackerman-new"
+            and DIFF in manifest["files"], "source drift")
+    return manifest
