@@ -14,10 +14,9 @@ from common import (BASE, COMMIT, DIFF, FROZEN, HISTORY, INDEX, PROTECTED, TARGE
                     dump, fingerprint, frontmatter, git, iso, load, read_register, require,
                     rows, scale, sha, signature, uid, verify_baseline, verify_candidate)
 from diff_snapshots import compare
-from promote_snapshot import LEDGER, pending_items, review_items
+from promote_snapshot import CLOSED, LEDGER, NAV, check_previous, pending_items, review_items
 from sync_ros_dual_zone import PILOT, REGISTRY, plan, update_zone
 
-NAV = [HISTORY + "/当前推荐快照.md", HISTORY + "/_index.md", "研发图谱工作台.md"]
 PAGES = {"_index.md", "实体差异.md", "关系差异.md", "迁移与分解.md", "风险与复核.md"}
 V2_ONLY = set("agv_bringup agv_safety agv_decision agv_perception agv_state_estimation agv_telemetry agv_legacy".split())
 # Canonical bytes of protected directories at the agreed vault baseline.
@@ -93,7 +92,9 @@ def check_registry(path, diff, baseline, target):
 
 
 class Vault:
-    def __init__(self, root, target):
+    def __init__(self, root, target, expect_current=BASE):
+        require(expect_current in (BASE, TARGET), "invalid expected current snapshot")
+        self.expect_current = expect_current
         self.root = root.resolve()
         self.target = target
         self.history = self.root / HISTORY
@@ -210,7 +211,7 @@ class Vault:
         protected = [p for d in PROTECTED for p in (self.root / d).rglob("*") if p.is_symlink() or not p.is_dir()]
         originals = {}
         # Exercise the CLI dry-run planner on disk, then independently replay first insertion on the tag.
-        for name, before, after, _, summary in plan(self.root, self.machine, self.history / REGISTRY, PILOT):
+        for name, before, after, _, summary, _ in plan(self.root, self.machine, self.history / REGISTRY, PILOT):
             require(before == after, "pilot dry-run diff " + name)
             original = git(self.root, "show", STAGE2 + ":" + name)
             expected, _ = update_zone(original.decode("utf-8"), summary)
@@ -270,35 +271,53 @@ class Vault:
     def V6(self):
         current = load(self.current)
         anchor = current["active_code_anchor"]
-        common = dict(current_snapshot=BASE, current_status="active", candidate_snapshot=self.target,
-                      candidate_status="candidate_pending_review", candidate_review="generated",
-                      recommendation_status="v1_active_v3_pending_review")
-        snap = str(self.snapshot.relative_to(self.root))
-        changes = str(self.changes.relative_to(self.root))
-        expected = dict(common, snapshot_path=HISTORY + "/Snapshots/code-v1",
-                        candidate_snapshot_path=snap, comparison_path=changes, agent_index_path=INDEX)
+        active = self.expect_current == TARGET
+        common = dict(current_snapshot=self.expect_current, current_status="active",
+                      recommendation_status="v3_active" if active else "v1_active_v3_pending_review")
+        snap = self.snapshot.relative_to(self.root).as_posix()
+        changes = self.changes.relative_to(self.root).as_posix()
+        expected = dict(snapshot_path=snap if active else HISTORY + "/Snapshots/code-v1",
+                        comparison_path=changes, agent_index_path=INDEX)
+        if active:
+            require(self.target == TARGET and not any(k.startswith("candidate") for k in current),
+                    "stale candidate pointer")
+            check_previous(current["previous_pointer"])
+            require(current["frozen_candidates"] == current["previous_pointer"]["frozen_candidates"], "V2 drift")
+        else:
+            common.update(candidate_snapshot=self.target, candidate_status="candidate_pending_review",
+                          candidate_review="generated")
+            expected.update(candidate_snapshot_path=snap, candidate=dict(snapshot_id=self.target,
+                            snapshot_path=snap, comparison_path=changes, status=common["candidate_status"],
+                            review="generated", agent_index_path=INDEX))
+        expected.update(common)
         require(all(current.get(k) == v for k, v in expected.items()), "current pointer drift")
-        require(current["candidate"] == dict(snapshot_id=self.target, snapshot_path=snap, comparison_path=changes,
-                status=common["candidate_status"], review="generated", agent_index_path=INDEX), "candidate drift")
         frozen = next(f for f in current["frozen_candidates"] if f["snapshot_id"] == FROZEN)
         require(frozen["status"] == "superseded_diverged" and
                 frozen["snapshot_path"] == HISTORY + "/Snapshots/" + FROZEN and
                 frozen["comparison_path"] == HISTORY + "/Changes/" + BASE + "__" + FROZEN, "V2 drift")
         require(anchor["commit"] == COMMIT and anchor["tree"] == TREE and anchor["branch"] == "test"
-                and anchor["snapshot_status"] == "candidate_extracted_pending_review", "anchor drift")
+                and anchor["snapshot_status"] == ("active" if active else "candidate_extracted_pending_review"),
+                "anchor drift")
+        meta = load(self.root / INDEX)["meta"]
+        require(meta["snapshot_id"] == self.target and meta["snapshot_status"] == ("active" if active else "candidate"),
+                "index status drift")
         common.update(frozen_snapshot=FROZEN, frozen_status=frozen["status"],
                       snapshot_status=anchor["snapshot_status"], updated=current["updated"])
         for name in NAV:
             data, _, body = frontmatter(self.md[name])
             require(all(data.get(k) == v for k, v in common.items()), "metadata drift " + name)
             for key in (BASE, FROZEN, snap + "/V3快照说明", changes + "/_index", changes + "/风险与复核",
-                        "superseded_diverged", "candidate_pending_review"):
+                        "superseded_diverged", f"`{TARGET}`（active）" if active else "candidate_pending_review"):
                 require(key in body, "missing status/link " + name + " " + key)
+            if active:
+                require(not any(k.startswith("candidate") for k in data) and not re.search(
+                    r"candidate_pending_review|仍为 V1|以 V1 为准|仍为 `current_snapshot`|当前推荐：.*code-v1|V3 候选审核|（candidate）",
+                    body), "stale recommendation " + name)
             require(not re.search(r"pending_stage2_extraction|待提取|待复核候选.*code-v2|V2[^\n]*待升格", body),
                     "stale prose " + name)
         references = sorted(n for n, text in self.md.items() if n not in NAV and
                             re.search(r"pending_stage2_extraction|待提取 V3|V3 待 Stage 2 提取", text))
-        return dict(current=BASE, frozen=FROZEN, pending=self.target, pages=len(NAV),
+        return dict(current=self.expect_current, frozen=FROZEN, pending=None if active else self.target, pages=len(NAV),
                     prior_stage_references=references)
 
     def V7(self):
@@ -341,15 +360,21 @@ class Vault:
                 and diff["target_snapshot"] == self.target and diff["target_hash"] == manifest["entities_fingerprint"]
                 and diff["baseline_hash"] == load(self.base / "manifest.json")["snapshot_fingerprint"], "diff drift")
         index = self.root / INDEX
-        require(index.stat().st_size < 100000 and load(index) == build(manifest, entities, edges, risks), "index drift")
+        expected_index = build(manifest, entities, edges, risks)
+        if self.expect_current == TARGET:
+            expected_index["meta"]["snapshot_status"] = "active"
+        require(index.stat().st_size < 100000 and load(index) == expected_index, "index drift")
         registry = check_registry(self.history / REGISTRY, diff, old, entities)
         items = review_items(self.history, self.machine)
+        pending = pending_items(items, self.root)
+        invalid = [k for k in pending if items[k]["review_status"] in CLOSED | {"accepted_risk"}]
+        require(not invalid, "incomplete signoff evidence " + dump(invalid))
         ledger = Counter(k[0] for k in items)
         return dict(**stats, tracked=len(files), warnings=len(warnings), index_bytes=index.stat().st_size,
                     v2_packages=0, diff=diff["counts"], registry=registry, ledger=dict(
                         architecture=ledger["A"], risks=ledger["R"], warnings=ledger["W"],
                         open=sum(r["review_status"].startswith("open") for r in items.values()),
-                        pending_gate=len(pending_items(items))))
+                        pending_gate=len(pending)))
 
     def V8(self):
         index = load(self.root / INDEX)
@@ -398,9 +423,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--vault", type=Path, required=True)
     parser.add_argument("--v3-id", default=TARGET)
+    parser.add_argument("--expect-current", choices=(BASE, TARGET), default=BASE)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    vault = Vault(args.vault, args.v3_id)
+    vault = Vault(args.vault, args.v3_id, args.expect_current)
     result = {}
     for n in range(1, 9):
         key = f"V{n}"

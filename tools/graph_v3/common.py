@@ -2,8 +2,10 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
+import tempfile
 from datetime import date
 from pathlib import Path
 
@@ -55,6 +57,38 @@ def dump(obj, pretty=False):
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def temporary_copy(root):
+    temp = Path(tempfile.gettempdir()).resolve()
+    return (root != temp and root.is_relative_to(temp)
+            and root != Path(__file__).resolve().parents[2] and not (root / ".git").is_file())
+
+
+def checked_bytes(path):
+    require(path.resolve() == path and path.is_file() and path.stat().st_nlink == 1,
+            "unsafe or missing file " + str(path))
+    return path.read_bytes()
+
+
+def check_digest(path, expected):
+    require(sha(checked_bytes(path)) == expected, "concurrent change " + str(path))
+
+
+def atomic_replace(path, data, expected):
+    """Recheck the destination after flushing the sibling temporary file."""
+    tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    staged = Path(tmp.name)
+    try:
+        with tmp:
+            tmp.write(data)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        staged.chmod(path.stat().st_mode)
+        check_digest(path, expected)
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def fingerprint(obj):

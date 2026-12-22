@@ -11,8 +11,8 @@ if __name__ == "__main__":
 import yaml
 
 from build_agent_index import build
-from common import (BASE, COMMIT, DIFF, HISTORY, TARGET, frontmatter, load, read_register,
-                    require, rows, uid, verify_candidate)
+from common import (BASE, COMMIT, DIFF, HISTORY, TARGET, atomic_replace, check_digest, checked_bytes,
+                    frontmatter, load, read_register, require, rows, sha, temporary_copy, uid, verify_candidate)
 
 PILOT = ("03_ROS/Interfaces/chassis-cmd.md", "03_ROS/Nodes/steering_remote.md", "03_ROS/Interfaces/odom.md")
 REGISTRY = "v1_to_v3_identity_registry.yaml"
@@ -75,9 +75,9 @@ def summarize(meta, name, registry, diff, entities, nodes):
         if topic == "/chassis/cmd":
             require(pubs == ["motion_arbiter"] and subs == ["execution_supervisor"], "chassis authority drift")
             lines.append("- 唯一发布权归 `motion_arbiter`，由 `execution_supervisor` 分发驱动、转向和制动命令。")
-        else:
+        elif topic == "/odom":
             same = "same_source:odometry_localization_node"
-            require(topic == "/odom" and same in fact["tags"] and pubs == ["odometry_localization"]
+            require(same in fact["tags"] and pubs == ["odometry_localization"]
                     and "/fused_odom=" + same in nodes[pubs[0]]["tags"], "odometry source drift")
             lines.append("- 同源输出 · `/odom` 与 `/fused_odom` 共享融合状态，不能互作独立定位证据。")
     else:
@@ -97,11 +97,15 @@ def summarize(meta, name, registry, diff, entities, nodes):
     return "\n".join(lines)
 
 
-def plan(vault, machine, registry_path, names):
+def plan(vault, machine, registry_path, names, preview_extra_paths=()):
     root = vault.resolve()
-    require(names and set(names) <= set(PILOT) and len(names) == len(set(names)), "invalid pilot whitelist")
+    paths = [*names, *preview_extra_paths]
+    require(paths and set(names) <= set(PILOT) and len(paths) == len(set(paths)), "invalid pilot whitelist")
     manifest = verify_candidate(machine)
     diff = load(machine / DIFF)
+    candidates = {m["before"]["path"] for m in diff["matched"] if m["match_method"] == "strong_key"}
+    require(all(p in candidates and p not in PILOT and re.fullmatch(r"03_ROS/Interfaces/[^/]+\.md", p)
+                for p in preview_extra_paths), "invalid preview paths")
     registry = read_register(registry_path)
     require(registry["baseline_snapshot"] == diff["baseline_snapshot"] == BASE and
             diff["target_snapshot"] == TARGET, "snapshot pair drift")
@@ -109,11 +113,10 @@ def plan(vault, machine, registry_path, names):
     nodes = build(manifest, entities, rows(machine / "relations.jsonl"), [])["nodes"]
     by_uid = {uid(e): e for e in entities}
     changes = []
-    for name in names:
+    for name in paths:
         path = root / name
-        require(path.resolve() == path and path.is_file() and path.stat().st_nlink == 1,
-                "unsafe or missing pilot file " + name)
-        text = path.read_bytes().decode("utf-8")
+        raw = checked_bytes(path)
+        text = raw.decode("utf-8")
         require(not text.startswith("\ufeff") and "\r" not in text and not re.search(r"(?m)[ \t]+$", text),
                 "invalid encoding or whitespace " + name)
         try:
@@ -122,15 +125,24 @@ def plan(vault, machine, registry_path, names):
             updated, position = update_zone(text, summary)
         except (KeyError, ValueError, TypeError) as err:
             raise ValueError(f"{name} {err}") from err
-        changes.append((name, text, updated, position, summary))
+        changes.append((name, text, updated, position, summary, sha(raw)))
     return changes
 
 
-def sync(vault, machine, registry, names, mode="dry-run"):
-    changes = plan(vault, machine, registry, names)
-    for name, before, after, position, _ in changes:
+def sync(vault, machine, registry, names, mode="dry-run", preview_extra_paths=(), read_only_preview=False):
+    root = vault.resolve()
+    require(mode in ("dry-run", "apply"), "invalid mode")
+    require(mode == "dry-run" or not (preview_extra_paths or read_only_preview), "preview requires dry-run")
+    require(not preview_extra_paths or read_only_preview or temporary_copy(root),
+            "use a temporary copy or --read-only-preview")
+    changes = plan(root, machine, registry, names, preview_extra_paths)
+    if mode == "apply":
+        for name, *_, digest in changes:
+            require(name in PILOT, "invalid pilot whitelist")
+            check_digest(root / name, digest)
+    for name, before, after, position, _, digest in changes:
         if mode == "apply" and before != after:
-            (vault / name).write_bytes(after.encode("utf-8"))
+            atomic_replace(root / name, after.encode("utf-8"), digest)
         print(name, position, "0 diff" if before == after else mode)
         if mode == "dry-run" and before != after:
             sys.stdout.writelines(difflib.unified_diff(before.splitlines(True), after.splitlines(True),
@@ -141,11 +153,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("vault", "v3-machine", "registry"):
         parser.add_argument("--" + key, type=Path, required=True)
-    parser.add_argument("--whitelist", required=True)
+    parser.add_argument("--whitelist")
+    parser.add_argument("--preview-extra-paths", nargs="+", help="additional strong-key topics, dry-run only")
+    parser.add_argument("--read-only-preview", action="store_true", help="allow previews on the source vault")
     parser.add_argument("--mode", choices=("dry-run", "apply"), default="dry-run")
     args = parser.parse_args()
     try:
-        sync(args.vault, args.v3_machine, args.registry, whitelist(args.whitelist), args.mode)
+        extra = [p.strip() for arg in args.preview_extra_paths or [] for p in arg.split(",")]
+        names = whitelist(args.whitelist) if args.whitelist is not None else []
+        sync(args.vault, args.v3_machine, args.registry, names, args.mode, extra, args.read_only_preview)
     except (ValueError, OSError, KeyError, TypeError, yaml.YAMLError) as err:
         parser.error(str(err))
 

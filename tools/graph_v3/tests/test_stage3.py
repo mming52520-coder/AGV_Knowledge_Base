@@ -1,4 +1,5 @@
 import io
+import os
 import shutil
 import sys
 import tempfile
@@ -11,9 +12,9 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from common import BASE, DIFF, HISTORY, PROTECTED, TARGET, git, load, read_register, rows, sha
-from promote_snapshot import LEDGER, decide, review_items
-from sync_ros_dual_zone import END, PILOT, REGISTRY, START, TITLE, sync, update_zone, whitelist
+from common import BASE, DIFF, HISTORY, INDEX, PROTECTED, TARGET, git, load, read_register, rows, sha
+from promote_snapshot import BUNDLE, LEDGER, MANIFEST, NAV, decide, read_bundle, review_items, signed
+from sync_ros_dual_zone import END, PILOT, REGISTRY, START, TITLE, plan, sync, update_zone, whitelist
 from validate_kb import STAGE2, Vault, check_registry
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -80,8 +81,63 @@ class DualZone(Sandbox):
                 self.assertIn(b"strong_key", zone)
                 self.assertIn(b"motion_arbiter" if "chassis" in path.name else b"/fused_odom", zone)
         self.assertEqual(self.run_sync().count("0 diff"), 3)
-        with patch.object(Path, "write_bytes") as write:
+        with patch("common.os.replace") as write:
             self.run_sync("apply")
+            write.assert_not_called()
+
+    def test_concurrent_last_edit_blocks_whole_plan(self):
+        last = self.root / PILOT[-1]
+        def edited(*args):
+            changes = plan(*args)
+            last.write_bytes(b"concurrent edit\n")
+            return changes
+        with patch("sync_ros_dual_zone.plan", side_effect=edited), self.assertRaisesRegex(ValueError, "concurrent"):
+            self.run_sync("apply")
+        for path, raw in self.originals.items():
+            self.assertEqual(path.read_bytes(), b"concurrent edit\n" if path == last else raw)
+
+    def test_fsync_and_sibling_replace_or_cleanup(self):
+        files = set(self.root.rglob("*"))
+        for op in ("fsync", "replace"):
+            with self.subTest(op=op), patch("common.os." + op, side_effect=OSError("disk")), self.assertRaises(OSError):
+                self.run_sync("apply")
+            self.assertEqual(files, set(self.root.rglob("*")))
+            self.assertEqual(self.originals, {p: p.read_bytes() for p in self.originals})
+        real_replace = os.replace
+        with patch("common.os.fsync", wraps=os.fsync) as flush:
+            def replace(tmp, path):
+                self.assertEqual(tmp.parent, path.parent)
+                self.assertEqual(flush.call_count, commit.call_count)
+                self.assertIn(END.encode(), tmp.read_bytes())
+                self.assertEqual(self.originals[path], path.read_bytes())
+                real_replace(tmp, path)
+            with patch("common.os.replace", side_effect=replace) as commit:
+                self.run_sync("apply")
+                self.assertEqual(commit.call_count, 3)
+        self.assertEqual(files, set(self.root.rglob("*")))
+
+    def test_recheck_after_fsync(self):
+        first = self.root / PILOT[0]
+        files = set(self.root.rglob("*"))
+        with patch("common.os.fsync", side_effect=lambda fd: first.write_bytes(b"new edit\n")), \
+                self.assertRaisesRegex(ValueError, "concurrent"):
+            self.run_sync("apply")
+        self.assertEqual(first.read_bytes(), b"new edit\n")
+        self.assertEqual(files, set(self.root.rglob("*")))
+
+    def test_preview_never_widens_pilot(self):
+        extra = ["03_ROS/Interfaces/" + name + ".md" for name in
+                 ("battery-h56br-status", "chassis-state", "gps-fix-json")]
+        with patch("sync_ros_dual_zone.atomic_replace") as write:
+            for mode, flag in (("dry-run", False), ("apply", True), ("apply", False)):
+                with self.subTest(mode=mode, flag=flag), self.assertRaises(ValueError):
+                    sync(ROOT, MACHINE, self.registry, PILOT, mode, extra, flag)
+            with redirect_stdout(io.StringIO()) as output:
+                sync(ROOT, MACHINE, self.registry, [], "dry-run", extra, True)
+            self.assertEqual(output.getvalue().count("--- a/03_ROS/"), 3)
+            self.assertIn("sim_gps", output.getvalue())
+            with self.assertRaises(ValueError):
+                sync(self.root, MACHINE, self.registry, [], "dry-run", ["../outside.md"])
             write.assert_not_called()
 
     def test_last_heading_and_only_marker_interior_replaced(self):
@@ -202,9 +258,64 @@ class Promotion(Sandbox):
 
     def signed_copy(self):
         data = read_register(self.ledger)
+        record = self.root / "06_Test_Record/trial.md"
+        record.parent.mkdir(exist_ok=True)
+        record.write_text("Synthetic test fixture\n", "utf-8")
         for item in data["architecture_topics"] + data["machine_risks"]:
-            item.update(review_status="closed", signoff_by="reviewer", signoff_date="2026-12-21")
+            item.update(review_status="closed", signoff_by="reviewer", signoff_date="2026-12-21",
+                        verification_record_ref=record.relative_to(self.root).as_posix())
         return data
+
+    def test_verified_requires_real_vault_evidence(self):
+        data = self.signed_copy()
+        item = data["architecture_topics"][0]
+        item["review_status"] = "verified"
+        ref = item["verification_record_ref"]
+        self.save(self.ledger, data)
+        self.assertTrue(decide(self.root, **self.approval)["eligible"])
+        (self.root / "link.md").symlink_to(ROOT / "README.md")
+        (self.root / "TBD.md").write_text("test", "utf-8")
+        (self.root / "plan.md").write_text("---\nstatus: planned\n---\n", "utf-8")
+        for bad in (None, "", " ", "TBD.md", "missing.md", "../trial.md", "link.md", "plan.md",
+                    "06_Test_Record", str(self.root / ref)):
+            self.assertFalse(signed(dict(item, verification_record_ref=bad), self.root), bad)
+        item["verification_record_ref"] = ""
+        self.save(self.ledger, data)
+        with self.assertRaisesRegex(ValueError, "A01"):
+            decide(self.root, "promote", **self.approval)
+        self.assertEqual(self.pointer.read_bytes(), self.initial)
+
+    def test_risk_acceptance_requires_scoped_current_exception(self):
+        data = self.signed_copy()
+        item = data["machine_risks"][0]
+        item.update(review_status="accepted_risk", verification_record_ref=None,
+                    risk_acceptance_reason="synthetic exception", scope_limit="fixture", expiry_date="9999-12-31")
+        self.save(self.ledger, data)
+        self.assertTrue(decide(self.root, **self.approval)["eligible"])
+        for key in ("risk_acceptance_reason", "scope_limit", "expiry_date", "signoff_date", "signoff_by"):
+            with self.subTest(key=key):
+                self.assertFalse(signed(dict(item, **{key: None}), self.root))
+        for expiry in ("2026-02-30", "2000-01-01", "later"):
+            self.assertFalse(signed(dict(item, expiry_date=expiry), self.root))
+        del item["risk_acceptance_reason"]
+        self.save(self.ledger, data)
+        with self.assertRaisesRegex(ValueError, "R01"):
+            decide(self.root, "promote", **self.approval)
+
+    def test_optional_registry_gate(self):
+        self.save(self.ledger, self.signed_copy())
+        preview = decide(self.root, **self.approval)
+        self.assertEqual(preview["registry_pending"], ["steering_remote", "trajectory_recorder", "odometer"])
+        self.assertTrue(preview["eligible"])
+        with self.assertRaisesRegex(ValueError, "steering_remote"):
+            decide(self.root, "promote", require_registry_reviewed=True, **self.approval)
+        registry = read_register(self.registry)
+        for entry in registry["migration_and_ownership_candidates"]:
+            if entry.get("kind") in ("replacement", "decomposition") or entry.get("reason") == "ownership_change":
+                entry.update(review_status="verified", reviewer="test", review_date="2026-12-21",
+                             decision_note="fixture only", vehicle_scope="test")
+        self.save(self.registry, registry)
+        self.assertTrue(decide(self.root, require_registry_reviewed=True, **self.approval)["eligible"])
 
     def test_preflight_and_promote_denied(self):
         preview = decide(self.root)
@@ -253,3 +364,72 @@ class Promotion(Sandbox):
         decide(self.root, "rollback")
         self.assertEqual(self.initial, self.pointer.read_bytes())
         self.assertEqual(before, {p.name: sha(p.read_bytes()) for p in self.machine.iterdir()})
+
+
+class Bundle(Sandbox):
+    def setUp(self):
+        super().setUp()
+        for name in BUNDLE:
+            shutil.copyfile(ROOT / name, self.root / name)
+        self.before = read_bundle(self.root)
+        self.manifest = self.root / MANIFEST
+
+    def test_bundle_isolation(self):
+        preview = decide(ROOT, "bundle-dry-run", target_vault=self.root)
+        self.assertFalse(preview["eligible"])
+        self.assertEqual(set(preview["files"]), set(BUNDLE))
+        for target in (None, ROOT, ROOT / "03_ROS"):
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                decide(ROOT, "bundle-apply", target_vault=target)
+        self.assertFalse(self.manifest.exists())
+        self.assertEqual(self.before, read_bundle(self.root))
+
+    def test_bundle_v6_and_byte_exact_rollback(self):
+        decide(ROOT, "bundle-apply", target_vault=self.root)
+        self.assertEqual(set(load(self.manifest)), set(BUNDLE))
+        after = read_bundle(self.root)
+        self.assertTrue(all(after[n] != self.before[n] for n in BUNDLE))
+        self.assertEqual(after[INDEX], self.before[INDEX].replace(b'"snapshot_status":"candidate"',
+                                                               b'"snapshot_status":"active"'))
+        self.assertEqual(Vault(self.root, TARGET, TARGET).V6()["current"], TARGET)
+        with self.assertRaises(ValueError):
+            Vault(self.root, TARGET).V6()
+        for name in [INDEX, *NAV]:
+            (self.root / name).write_bytes(self.before[name])
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                Vault(self.root, TARGET, TARGET).V6()
+            (self.root / name).write_bytes(after[name])
+        decide(ROOT, "bundle-rollback", target_vault=self.root)
+        self.assertFalse(self.manifest.exists())
+        self.assertEqual(self.before, read_bundle(self.root))
+        self.assertEqual(Vault(self.root, TARGET).V6()["current"], BASE)
+
+    def test_failed_manifest_does_not_pollute_copy_or_replace_existing_backup(self):
+        with patch("common.os.fsync", side_effect=OSError("disk")), self.assertRaises(OSError):
+            decide(ROOT, "bundle-apply", target_vault=self.root)
+        self.assertFalse(self.manifest.exists())
+        self.manifest.write_bytes(b"earlier backup\n")
+        with self.assertRaises(FileExistsError):
+            decide(ROOT, "bundle-apply", target_vault=self.root)
+        self.assertEqual(self.manifest.read_bytes(), b"earlier backup\n")
+        self.assertEqual(self.before, read_bundle(self.root))
+
+    def test_switch_failure_restores_partial_set(self):
+        replace = os.replace
+        def fail_index(tmp, path):
+            if path == self.root / INDEX:
+                raise OSError("index unavailable")
+            replace(tmp, path)
+        with patch("common.os.replace", side_effect=fail_index), self.assertRaisesRegex(OSError, "index"):
+            decide(ROOT, "bundle-apply", target_vault=self.root)
+        self.assertEqual(self.before, read_bundle(self.root))
+        self.assertFalse(self.manifest.exists())
+
+    def test_rollback_rejects_external_change_before_restoring(self):
+        decide(ROOT, "bundle-apply", target_vault=self.root)
+        (self.root / NAV[0]).write_bytes(b"external change\n")
+        edited = read_bundle(self.root)
+        with self.assertRaisesRegex(ValueError, "rollback drift"):
+            decide(ROOT, "bundle-rollback", target_vault=self.root)
+        self.assertEqual(edited, read_bundle(self.root))
+        self.assertTrue(self.manifest.is_file())

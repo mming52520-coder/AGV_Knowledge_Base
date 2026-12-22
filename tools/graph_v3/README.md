@@ -1,6 +1,6 @@
 # ROS 图谱候选快照与验收
 
-在知识库根目录使用 Python 3.10+、PyYAML、Git 和 ripgrep。Python 模块只依赖标准库和 PyYAML。用 `python3` 或已指向它的 `python`。工具只读上游提交，不执行 ROS 程序。只有显式升格或回退会写入推荐指针。
+在知识库根目录使用 Python 3.10+、PyYAML、Git 和 ripgrep。Python 模块只依赖标准库和 PyYAML。用 `python3` 或已指向它的 `python`。工具只读上游提交，不执行 ROS 程序。Stage 3B 正式库冻结 V1 指针、导航、索引及全部 67 个 ROS 文件。写入演练仅用隔离副本。
 
 ## 复现三号车候选
 
@@ -51,7 +51,7 @@ python3 tools/graph_v3/validate_kb.py --vault . --json
 
 ## Stage 3A 双区试点
 
-需要本地标签 `kb-stage2-v3-candidate`。先核对分支 `chore/kb-stage3-pilot` 及干净工作树。在库根用 Bash 执行以下预览。
+需要本地标签 `kb-stage2-v3-candidate`。Stage 3A 基线为 `kb-stage3a-pilot`。在 `chore/kb-stage3b-prep` 上只读复跑。在库根用 Bash 执行以下预览。
 
 ```bash
 export PYTHONDONTWRITEBYTECODE=1
@@ -63,13 +63,12 @@ sync_args=(--vault . --v3-machine "$M" --registry "$H/v1_to_v3_identity_registry
 python3 "$T/sync_ros_dual_zone.py" "${sync_args[@]}" --mode dry-run
 ```
 
-`--whitelist` 接受逗号分隔的库内相对路径，或指向每行一个路径的 UTF-8 文件。同步器和验收器共用 `PILOT` 三页清单，调用时只能缩小范围。默认 `dry-run` 输出位置和 unified diff。预检会拒绝越界、链接、损坏或多组标记。首次插入在最后一个完整的二级标题“关联”之前，只有“关联 Package”时追加到文末。此后仅更新标记内部。先核对三号车静态关系、旧页人工备注与插入位置，再执行写入和复验。
+`--whitelist` 接受逗号分隔的库内相对路径，或指向每行一个路径的 UTF-8 文件。同步器和验收器共用 `PILOT` 三页清单，调用时只能缩小范围。默认 `dry-run` 输出位置和 unified diff。预检会拒绝越界、链接、损坏或多组标记。首次插入在最后一个完整的二级标题“关联”之前，只有“关联 Package”时追加到文末。此后仅更新标记内部。先核对三号车静态关系、旧页人工备注与插入位置，本阶段仅执行复验。
 
 ```bash
-python3 "$T/sync_ros_dual_zone.py" "${sync_args[@]}" --mode apply
-python3 "$T/sync_ros_dual_zone.py" "${sync_args[@]}" --mode dry-run
+export PYTHONDONTWRITEBYTECODE=1
 python3 -m unittest discover -s tools/graph_v3/tests -v
-python3 "$T/validate_kb.py" --vault . --v3-id code-v3-b86c5818
+python3 tools/graph_v3/validate_kb.py --vault . --v3-id code-v3-b86c5818
 git diff --check
 git status --short
 ```
@@ -78,12 +77,75 @@ git status --short
 - V6 仍要求 V1 推荐、V2 冻结、V3 待审，旧表述清单应为空。V7 用 V1 导出、V3 差异和两份 JSONL 逐条核对身份、原复核状态、候选、风险及提示。验收通过允许存在待审项。
 - `v1_to_v3_identity_registry.yaml` 独立记录强键映射、职责范围、迁移和保留页。不要用候选改写旧 id。人工结论写入 `v3_review_ledger.yaml`，不要回填自动生成的差异页。A01–A10 是架构签审项，R 与 W 的编号对应风险和提示文件中的行序。`source_path` 与 `line` 指向具体证据。签审时保留来源字段，补充责任岗位、实施证据、`06_Test_Record/` 引用和签署信息，日期使用双引号包围的 YYYY-MM-DD。
 
-## 推荐指针预演
+## Stage 3B 只读扩面
+
+在库根执行。`--preview-extra-paths` 接受空格或逗号分隔的库内路径，可单独使用，也可与 `--whitelist` 同用。候选必须在已校验的强键匹配与身份登记中。仅限 `dry-run`，正式库还须显式加 `--read-only-preview`。临时副本可省略该标志。两个参数均不能与 `apply` 同用。
+
+```bash
+export PYTHONDONTWRITEBYTECODE=1
+T=tools/graph_v3
+H=00_System/Graph_History
+V=code-v3-b86c5818
+python3 "$T/sync_ros_dual_zone.py" --vault . --mode dry-run --read-only-preview \
+  --v3-machine "$H/Snapshots/$V/Machine" --registry "$H/v1_to_v3_identity_registry.yaml" \
+  --preview-extra-paths 03_ROS/Interfaces/{battery-h56br-status,chassis-state,gps-fix-json}.md
+```
+
+`apply` 仍仅接受三页 PILOT 或其子集。先核整批计划的 SHA-256，再逐页写同目录临时文件、flush、fsync，关闭后保留原权限，复核目标指纹并用 `os.replace` 替换。异常清理临时文件，零差异不写。保证单文件替换，无法锁住外部编辑器或提供跨页事务。发现并发修改时停写，复查已完成页面并重新预览。禁止 Windows 和 Ubuntu 同时编辑。
+
+## 签审预检
 
 ```bash
 python3 tools/graph_v3/promote_snapshot.py --vault . --mode dry-run
+python3 tools/graph_v3/promote_snapshot.py --vault . --mode dry-run --require-registry-reviewed
 ```
 
-默认只读。输出 `missing`（审批参数）、`pending`（未闭环编号）和 `eligible`。架构项列为 `blocking`，28 条机器风险保留 `high`，12 条动态端点初始为 `warning`。高危和阻塞项必须有非空 `signoff_by`、有效 `signoff_date` 及明确的闭环状态（`closed`、`approved`、`accepted`、`resolved`、`signed_off` 或 `verified`）。状态和署名只记录人工裁定，不能替代实车证据。
+- 默认输出 `missing`、`pending`、`registry_pending` 和 `eligible`。预检成功仅表示工具完成检查，升格资格看 `eligible`。A01–A10 为 blocking，R01–R28 为 high，W01–W12 起始为 warning。调为 high 或 blocking 的 W 也须闭环。
+- `closed`、`approved`、`resolved`、`signed_off`、`verified` 及兼容的 `accepted` 均要求非占位 `signoff_by`、合法 `signoff_date`、非空 `verification_record_ref`。引用写相对库根的实际文件名及扩展名，拒绝越界、目录、符号链接、占位符及 planned 计划单。优先引用 `06_Test_Record/` 中同车同版本的实测记录，附问题号、原始数据和结论。V7 对声称闭环但缺证的阻塞项报错。
+- `accepted_risk` 允许 `verification_record_ref: null`，保留签署人和签署日，另填 `risk_acceptance_reason`、`scope_limit`、`expiry_date`。日期均用双引号包围的 YYYY-MM-DD。到期日不得早于签署日或预检当天，到期后重新评估。
+- 默认单列 steering_remote 归属、trajectory_recorder 拆包、odometer 替换。加 `--require-registry-reviewed` 后，缺项会阻断资格和副本切换。每项须对应原始差异，填写明确闭环的 `review_status`、`reviewer`、`review_date`、`vehicle_scope` 和 `decision_note`。保留机读 `review`。
+- 整体审批还需要 `--approved-by` 和 `--decision-id`。工具无法认证人员、审批权限或实测真伪。正式决议须由责任人另核权限、复核分工、适用范围、附件、同版本全量验收及决议归档。不得用演练结果代签。旧 `promote` 与 `rollback` 只保留临时副本单指针回归用途，不同步其他入口。
 
-Stage 3A 禁止在正式库升格。测试在临时副本验证拒绝、通过及回退。后续获批后，`--mode promote` 还须传入 `--approved-by` 和 `--decision-id`，工具在 `current.json` 留存 `previous_pointer` 并原子替换指针。`--mode rollback` 仅从本次升格状态恢复原指针，不依赖台账仍可读。脚手架不修改历史证据、导航或索引。正式切换前需另行同步导航、索引与 V6 验收口径。
+## 五文件切换与回退演练
+
+`bundle-dry-run` 只列计划和未决项。`bundle-apply` 与 `bundle-rollback` 要求 `--target-vault` 是系统临时目录下独立副本，不能指向源库、其子目录或链接工作树。用源库脚本执行，避免复制源库的 `.git` 指针。演练允许保留未关闭台账，指针标明 `rehearsal`，无审批人或决议写入。正式库始终用默认 `--expect-current code-v1-e8a1b3d`。
+
+下例在库根用 Bash 启动。临时本地克隆保留 Stage 2 标签，复制本阶段未提交的修改及新增文件，以便 V3 与 V5 按真实内容验收。退出自动清理。
+
+```bash
+export PYTHONDONTWRITEBYTECODE=1
+python3 - <<'PY'
+import hashlib
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+def run(*args):
+    subprocess.run(["python3", "tools/graph_v3/" + args[0], *args[1:]], check=True)
+
+def inventory(root):
+    return {p.relative_to(root): hashlib.sha256(p.read_bytes()).digest()
+            for p in root.rglob("*") if ".git" not in p.relative_to(root).parts and p.is_file()}
+
+with tempfile.TemporaryDirectory() as tmp:
+    copy = Path(tmp) / "vault"
+    subprocess.run(["git", "clone", "-q", "--local", "--no-hardlinks", ".", copy], check=True)
+    subprocess.run(["bash", "-eo", "pipefail", "-c",
+                    'git ls-files -z --modified --others --exclude-standard | '
+                    'tar --null -T - -cf - | tar -xf - -C "$COPY"'],
+                   env=dict(os.environ, COPY=str(copy)), check=True)
+    args = ["promote_snapshot.py", "--vault", ".", "--target-vault", str(copy), "--mode"]
+    original = inventory(copy)
+    run(*args, "bundle-dry-run")
+    run(*args, "bundle-apply")
+    run("validate_kb.py", "--vault", str(copy), "--expect-current", "code-v3-b86c5818")
+    run(*args, "bundle-rollback")
+    assert inventory(copy) == original
+    run("validate_kb.py", "--vault", str(copy))
+PY
+```
+
+切换前核对源库与副本的五份字节。副本 `00_System/Graph_History/bundle_rollback_manifest.json` 独占保存原始 UTF-8 文本和前后摘要。依次更新 `当前推荐快照.md`、图谱历史 `_index.md`、`研发图谱工作台.md`、`00_System/active_code_graph_index.json`，最后替换 `current.json`。索引仅变 `meta.snapshot_status`，V6 核对五个入口，V7 仍以候选 Machine 重建比对图数据。V2 冻结项保留。
+
+多文件写入中途报错会尝试恢复。若进程中断，可用同一副本重跑 `bundle-rollback`。回退只接受清单内的原态或演练态，意外改动会阻止覆盖，保留清单供核对。全部逐字节复原后才移除清单。
