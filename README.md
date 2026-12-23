@@ -17,7 +17,7 @@
 - [[00_System/Plugin-Lock]]
 - [[00_System/Ubuntu接入步骤]]
 
-## 安全原## 多 Agent 协同调用模板（Claude / Codex）
+ Agent 协同调用模板（Claude / Codex）
 
 日常使用前先确认本机路径并按需替换占位符（**严禁在提交的文档中写入本机绝对盘符/家目录路径或真实凭据**）。
 
