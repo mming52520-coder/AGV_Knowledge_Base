@@ -535,7 +535,7 @@ machine_risks:
 dynamic_endpoints:
 - ledger_id: W01
   category: dynamic_endpoint
-  severity: warning
+  severity: high
   source_path: src/agv_execution/src/motion_arbiter_node.cpp
   line: 135
   summary: 动态订阅，核对实际参数、命名空间和运行图中的端点。
@@ -587,7 +587,7 @@ dynamic_endpoints:
   signoff_date: null
 - ledger_id: W05
   category: dynamic_endpoint
-  severity: warning
+  severity: high
   source_path: src/safety_supervisor/src/reset_button_node.cpp
   line: 34
   summary: 动态订阅，核对实际参数、命名空间和运行图中的端点。
@@ -639,7 +639,7 @@ dynamic_endpoints:
   signoff_date: null
 - ledger_id: W09
   category: dynamic_endpoint
-  severity: warning
+  severity: high
   source_path: src/me3_lift_controller/src/lift_execution_supervisor_node.cpp
   line: 54
   summary: 动态服务端，核对实际参数、命名空间和运行图中的端点。
@@ -652,7 +652,7 @@ dynamic_endpoints:
   signoff_date: null
 - ledger_id: W10
   category: dynamic_endpoint
-  severity: warning
+  severity: high
   source_path: src/me3_lift_controller/src/lift_execution_supervisor_node.cpp
   line: 56
   summary: 动态服务端，核对实际参数、命名空间和运行图中的端点。

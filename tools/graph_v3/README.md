@@ -1,6 +1,6 @@
 # ROS 图谱候选快照与验收
 
-在知识库根目录使用 Python 3.10+、PyYAML、Git 和 ripgrep。Python 模块只依赖标准库和 PyYAML。用 `python3` 或已指向它的 `python`。工具只读上游提交，不执行 ROS 程序。Stage 3B 正式库冻结 V1 指针、导航、索引及全部 67 个 ROS 文件。写入演练仅用隔离副本。
+在知识库根目录使用 Python 3.10+、PyYAML、Git 和 ripgrep。Python 模块只依赖标准库和 PyYAML。用 `python3` 或已指向它的 `python`。工具只读上游提交，不执行 ROS 程序。Stage 3C 正式库冻结 V1 指针、导航、索引及全部 67 个 ROS 文件。写入演练仅用隔离副本。
 
 ## 复现三号车候选
 
@@ -91,7 +91,32 @@ python3 "$T/sync_ros_dual_zone.py" --vault . --mode dry-run --read-only-preview 
   --preview-extra-paths 03_ROS/Interfaces/{battery-h56br-status,chassis-state,gps-fix-json}.md
 ```
 
-`apply` 仍仅接受三页 PILOT 或其子集。先核整批计划的 SHA-256，再逐页写同目录临时文件、flush、fsync，关闭后保留原权限，复核目标指纹并用 `os.replace` 替换。异常清理临时文件，零差异不写。保证单文件替换，无法锁住外部编辑器或提供跨页事务。发现并发修改时停写，复查已完成页面并重新预览。禁止 Windows 和 Ubuntu 同时编辑。
+`apply` 仍仅接受三页 PILOT 或其子集。先核整批计划的 SHA-256，再逐页写同目录临时文件、flush、fsync，关闭后保留原权限，复核目标指纹并用 `os.replace` 替换。异常清理临时文件，零差异不写。Stage 3C 在内存保留原文与写入前后摘要。某页替换失败时按逆序恢复已写页，向标准错误逐页报告 `restored` 或 `rollback failed`，保留原始异常。外部编辑导致摘要不符时拒绝覆盖该页，继续尝试其他页。进程被强制终止时内存备份会丢失。禁止 Windows 和 Ubuntu 同时编辑。
+
+## Stage 3C 验收
+
+基线为 `kb-stage3b-prep`。`--group-by-role` 默认关闭，仅限 `dry-run`。从已校验的 Machine 取所属包角色，按 `core_real`、`compat` 与 `sim_or_debug` 拆分话题两端。启用后会改变两个试点话题的标题，节点页不变。三页默认必须全部 `0 diff`。预览与核查依据见 [[../../00_System/Graph_History/Stage3C_证据门禁与动态端点核查稿]]。
+
+```bash
+export PYTHONDONTWRITEBYTECODE=1
+T=tools/graph_v3
+H=00_System/Graph_History
+V=code-v3-b86c5818
+P=03_ROS/Interfaces/chassis-cmd.md,03_ROS/Nodes/steering_remote.md,03_ROS/Interfaces/odom.md
+preview=(python3 "$T/sync_ros_dual_zone.py" --vault . --mode dry-run \
+  --v3-machine "$H/Snapshots/$V/Machine" --registry "$H/v1_to_v3_identity_registry.yaml")
+"${preview[@]}" --whitelist "$P"
+"${preview[@]}" --group-by-role --read-only-preview \
+  --preview-extra-paths 03_ROS/Interfaces/{battery-h56br-status,chassis-state,gps-fix-json}.md
+python3 -m unittest discover -s tools/graph_v3/tests -v
+python3 "$T/validate_kb.py" --vault . --v3-id "$V"
+python3 "$T/promote_snapshot.py" --vault . --mode dry-run --require-registry-reviewed
+python3 "$T/promote_snapshot.py" --vault . --mode dry-run --require-registry-reviewed --as-of 2026-12-22
+git diff --check
+git status --short
+```
+
+本轮预期 V1–V8 通过，V7 显示 `open=50`、`pending_gate=42`，`pending_w` 依次为 W01、W05、W09、W10。计数按签审证据实时计算。继续执行下文五文件副本演练，核对切换、回退后两次验收及全副本清单。
 
 ## 签审预检
 
@@ -100,11 +125,12 @@ python3 tools/graph_v3/promote_snapshot.py --vault . --mode dry-run
 python3 tools/graph_v3/promote_snapshot.py --vault . --mode dry-run --require-registry-reviewed
 ```
 
-- 默认输出 `missing`、`pending`、`registry_pending` 和 `eligible`。预检成功仅表示工具完成检查，升格资格看 `eligible`。A01–A10 为 blocking，R01–R28 为 high，W01–W12 起始为 warning。调为 high 或 blocking 的 W 也须闭环。
-- `closed`、`approved`、`resolved`、`signed_off`、`verified` 及兼容的 `accepted` 均要求非占位 `signoff_by`、合法 `signoff_date`、非空 `verification_record_ref`。引用写相对库根的实际文件名及扩展名，拒绝越界、目录、符号链接、占位符及 planned 计划单。优先引用 `06_Test_Record/` 中同车同版本的实测记录，附问题号、原始数据和结论。V7 对声称闭环但缺证的阻塞项报错。
-- `accepted_risk` 允许 `verification_record_ref: null`，保留签署人和签署日，另填 `risk_acceptance_reason`、`scope_limit`、`expiry_date`。日期均用双引号包围的 YYYY-MM-DD。到期日不得早于签署日或预检当天，到期后重新评估。
+- 预检结果包含 `as_of`、`missing`、`pending`、`registry_pending` 和 `eligible`。预检成功仅表示工具完成检查，升格资格看 `eligible`。A01–A10 为 blocking，R01–R28 与 W01、W05、W09、W10 为 high，其余 W 保持 warning。若将四项降回 warning，台账校验会失败。
+- `closed`、`approved`、`resolved`、`signed_off`、`verified` 及兼容的 `accepted` 均要求非占位 `signoff_by`、合法 `signoff_date` 和 `verification_record_ref`。后者使用相对库根的 Markdown 文件名（`.md` 或 `.markdown`），拒绝越界、目录、符号链接、占位符和直接附件。原始附件从记录中链接，优先在 `06_Test_Record/` 记录车辆、版本、数据和结论。
+- 证据 frontmatter 的 `type` 限 `test`、`issue`、`decision`、`review_record`，`status` 限 `passed`、`closed`、`verified`、`completed`。空值、缺项、重复键、草稿、计划单及失败记录均不通过。正文应有实质内容和逐项独立的 `ledger_id`。例如同一报告正文分别写明 `R01` 与 `W01` 的结果可以共用。仅列编号、仅在 YAML 或 HTML 注释列号、以 `R010` 代替 `R01` 均无效。V7 对声称闭环但缺证的阻塞项报错。此检查只绑定文档与编号，逐项结论仍由责任人核实。
+- `accepted_risk` 允许 `verification_record_ref: null`，要求非占位的签署人、签署日、`risk_acceptance_reason`、`scope_limit` 和 `expiry_date`。日期均用双引号包围的 YYYY-MM-DD。到期日须大于等于签署日和核查日两者中的较晚日期，当日有效。`--as-of YYYY-MM-DD` 可重放指定核查日，默认使用 UTC 当天。V7 始终按 UTC 当天验收。
 - 默认单列 steering_remote 归属、trajectory_recorder 拆包、odometer 替换。加 `--require-registry-reviewed` 后，缺项会阻断资格和副本切换。每项须对应原始差异，填写明确闭环的 `review_status`、`reviewer`、`review_date`、`vehicle_scope` 和 `decision_note`。保留机读 `review`。
-- 整体审批还需要 `--approved-by` 和 `--decision-id`。工具无法认证人员、审批权限或实测真伪。正式决议须由责任人另核权限、复核分工、适用范围、附件、同版本全量验收及决议归档。不得用演练结果代签。旧 `promote` 与 `rollback` 只保留临时副本单指针回归用途，不同步其他入口。
+- 整体审批还需要 `--approved-by` 和 `--decision-id`。工具无法认证人员、审批权限或实测真伪。正式决议须由责任人另核权限、复核分工、适用范围、附件、同版本全量验收及决议归档。不得用演练结果代签。旧 `promote` 与 `rollback` 仅供临时副本单指针回归，输出 `legacy_test_only=true`，不同步其他入口。正式五文件发布入口尚未开放，须全部阻塞项真实闭环并另立决议。
 
 ## 五文件切换与回退演练
 
@@ -148,4 +174,4 @@ PY
 
 切换前核对源库与副本的五份字节。副本 `00_System/Graph_History/bundle_rollback_manifest.json` 独占保存原始 UTF-8 文本和前后摘要。依次更新 `当前推荐快照.md`、图谱历史 `_index.md`、`研发图谱工作台.md`、`00_System/active_code_graph_index.json`，最后替换 `current.json`。索引仅变 `meta.snapshot_status`，V6 核对五个入口，V7 仍以候选 Machine 重建比对图数据。V2 冻结项保留。
 
-多文件写入中途报错会尝试恢复。若进程中断，可用同一副本重跑 `bundle-rollback`。回退只接受清单内的原态或演练态，意外改动会阻止覆盖，保留清单供核对。全部逐字节复原后才移除清单。
+清单每项保存 `text`、`sha256`、`after_sha256` 和 `tool_version`。多文件写入中途报错会尝试恢复。若进程中断，可用同一副本重跑 `bundle-rollback`。回退先核五个固定路径和原文摘要，只接受原文字节或与演练后摘要匹配的内容，再逆序逐文件原子恢复。工具版本用于追溯，回退不重新生成文案。意外改动会阻止覆盖，保留清单供核对。全部逐字节复原后才移除清单。

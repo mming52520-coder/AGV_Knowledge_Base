@@ -4,7 +4,7 @@ import json
 import os
 import re
 import sys
-from datetime import date
+from datetime import datetime, timezone
 from pathlib import Path
 
 if __name__ == "__main__":
@@ -19,8 +19,13 @@ from diff_snapshots import risk_line
 from sync_ros_dual_zone import REGISTRY
 
 LEDGER = "v3_review_ledger.yaml"
+HIGH_ENDPOINTS = {"W01", "W05", "W09", "W10"}
 CANDIDATE_PATH = f"{HISTORY}/Snapshots/{TARGET}"
 CLOSED = {"closed", "approved", "accepted", "resolved", "signed_off", "verified"}
+RECORD_TYPES = ("test", "issue", "decision", "review_record")
+RECORD_STATES = ("passed", "closed", "verified", "completed")
+LEDGER_ANCHOR = re.compile(r"\b[ARW][0-9]{2}\b", re.ASCII)
+TOOL_VERSION = "promote_snapshot/3C"
 NAV = (HISTORY + "/当前推荐快照.md", HISTORY + "/_index.md", "研发图谱工作台.md")
 POINTER = HISTORY + "/current.json"
 BUNDLE = (*NAV, INDEX, POINTER)
@@ -43,32 +48,45 @@ def valid_date(value):
         return False
 
 
-def signed(entry, vault):
-    status, day = entry["review_status"], entry["signoff_date"]
-    if not concrete(entry["signoff_by"]) or not valid_date(day):
+def utc_day():
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def signed(entry, vault, as_of=None):
+    status, day = entry.get("review_status"), entry.get("signoff_date")
+    if not concrete(entry.get("signoff_by")) or not valid_date(day):
         return False
     if status == "accepted_risk":
         expiry = entry.get("expiry_date")
+        today = utc_day() if as_of is None else as_of
         return (concrete(entry.get("risk_acceptance_reason")) and concrete(entry.get("scope_limit"))
-                and valid_date(expiry) and expiry >= max(day, date.today().isoformat()))
+                and valid_date(today) and valid_date(expiry) and expiry >= max(day, today))
     ref = entry.get("verification_record_ref")
-    if status not in CLOSED or not concrete(ref):
+    key = entry.get("ledger_id")
+    if status not in CLOSED or not concrete(ref) or not concrete(key):
         return False
     path = Path(ref)
-    if path.is_absolute() or ".." in path.parts or not concrete(path.stem):
+    if (path.is_absolute() or ".." in path.parts or not concrete(path.stem)
+            or path.suffix.lower() not in (".md", ".markdown")):
         return False
     record = vault / path
     if not record.is_relative_to(vault) or record.resolve() != record or not record.is_file():
         return False
-    if record.suffix.lower() == ".md":
-        meta, _, _ = frontmatter(record.read_text("utf-8-sig"))
-        if meta.get("status") == "planned":
-            return False
-    return True
+    try:
+        meta, _, body = frontmatter(record.read_text("utf-8-sig"), reject_duplicates=True)
+    except (ValueError, yaml.YAMLError):
+        return False
+    # An ID list alone is not a finding. ASCII boundaries allow adjacent Chinese text.
+    body = re.sub(r"<!--.*?(?:-->|\Z)", " ", body, flags=re.S).strip()
+    return (meta.get("type") in RECORD_TYPES and meta.get("status") in RECORD_STATES
+            and key in LEDGER_ANCHOR.findall(body)
+            and any(c.isalnum() for c in LEDGER_ANCHOR.sub("", body)))
 
 
-def pending_items(items, vault):
-    return [key for key, r in sorted(items.items()) if r["severity"] in ("high", "blocking") and not signed(r, vault)]
+def pending_items(items, vault, as_of=None):
+    today = utc_day() if as_of is None else as_of
+    return [key for key, r in sorted(items.items())
+            if r["severity"] in ("high", "blocking") and not signed(r, vault, today)]
 
 
 def pending_registry(history, machine):
@@ -123,6 +141,8 @@ def review_items(history, machine):
                                     ("entries", "launch", "launch_files", "default", "remapped", "switch")),
                             "risk drift " + key)
                 else:
+                    if key in HIGH_ENDPOINTS:
+                        require(r["severity"] in ("high", "blocking"), "endpoint downgrade " + key)
                     require(r["severity"] in ("warning", "high", "blocking")
                             and r["predicate"] == source["predicate"] and r["line"] == source["line"],
                             "warning drift " + key)
@@ -214,14 +234,14 @@ def restore_bundle(root):
     saved = json.loads(checked_bytes(manifest))
     require(set(saved) == set(BUNDLE), "wrong rollback set")
     original = {name: saved[name]["text"].encode() for name in BUNDLE}
-    planned = bundle_plan(original)
     actual = read_bundle(root)
     for name in BUNDLE:
-        require(sha(original[name]) == saved[name]["sha256"] and sha(planned[name]) == saved[name]["after_sha256"]
-                and actual[name] in (original[name], planned[name]), "rollback drift " + name)
+        after = saved[name]["after_sha256"]
+        require(sha(original[name]) == saved[name]["sha256"] and re.fullmatch("[0-9a-f]{64}", after)
+                and (actual[name] == original[name] or sha(actual[name]) == after), "rollback drift " + name)
     for name in reversed(BUNDLE):
         if actual[name] != original[name]:
-            atomic_replace(root / name, original[name], sha(actual[name]))
+            atomic_replace(root / name, original[name], saved[name]["after_sha256"])
     require(read_bundle(root) == original, "rollback byte mismatch")
     manifest.unlink()
     return dict(mode="bundle-rollback", current_snapshot=BASE, restored=len(BUNDLE), byte_identical=True)
@@ -230,7 +250,8 @@ def restore_bundle(root):
 def switch_bundle(root, original, planned):
     require(read_bundle(root) == original, "target differs from source bundle")
     manifest = root / MANIFEST
-    saved = {n: dict(text=original[n].decode(), sha256=sha(original[n]), after_sha256=sha(planned[n]))
+    saved = {n: dict(text=original[n].decode(), sha256=sha(original[n]), after_sha256=sha(planned[n]),
+                     tool_version=TOOL_VERSION)
              for n in BUNDLE}
     stream = manifest.open("xb")
     try:
@@ -251,7 +272,7 @@ def switch_bundle(root, original, planned):
 
 
 def decide(vault, mode="dry-run", approved_by="", decision_id="", require_registry_reviewed=False,
-           target_vault=None):
+           target_vault=None, as_of=None):
     root = vault.resolve()
     if mode == "bundle-rollback":
         return restore_bundle(bundle_root(root, target_vault))
@@ -267,7 +288,7 @@ def decide(vault, mode="dry-run", approved_by="", decision_id="", require_regist
         check_previous(previous)
         require(temporary_copy(root), "pointer rollback requires a temporary copy")
         atomic_replace(path, (dump(previous, True) + "\n").encode(), sha(raw))
-        return dict(mode=mode, current_snapshot=BASE)
+        return dict(mode=mode, current_snapshot=BASE, legacy_test_only=True)
 
     require(mode in ("dry-run", "promote", "bundle-dry-run", "bundle-apply"), "invalid mode")
     check_previous(current)
@@ -276,9 +297,10 @@ def decide(vault, mode="dry-run", approved_by="", decision_id="", require_regist
     items = review_items(history, machine)
     missing = [flag for flag, value in (("--approved-by", approved_by), ("--decision-id", decision_id))
                if not concrete(value)]
-    pending = pending_items(items, root)
+    today = utc_day() if as_of is None else iso(as_of)
+    pending = pending_items(items, root, today)
     migrations = pending_registry(history, machine)
-    result = dict(mode=mode, current_snapshot=BASE, target=TARGET, missing=missing, pending=pending,
+    result = dict(mode=mode, current_snapshot=BASE, target=TARGET, as_of=today, missing=missing, pending=pending,
                   registry_pending=migrations, eligible=not (missing or pending or require_registry_reviewed and migrations))
     if mode == "dry-run":
         return result
@@ -295,19 +317,23 @@ def decide(vault, mode="dry-run", approved_by="", decision_id="", require_regist
             require(read_bundle(bundle_root(root, target_vault)) == original, "target differs from source bundle")
         return result
 
+    result["legacy_test_only"] = True
+    require(temporary_copy(root), "legacy_test_only: pointer promotion requires a temporary copy")
     require(result["eligible"], "promotion denied " + dump(result))
-    require(temporary_copy(root), "pointer promotion requires a temporary copy")
     promoted = promoted_pointer(current)
-    promoted.update(approved_by=approved_by.strip(), decision_id=decision_id.strip(), updated=date.today().isoformat())
+    promoted.update(approved_by=approved_by.strip(), decision_id=decision_id.strip(), updated=utc_day())
     atomic_replace(path, (dump(promoted, True) + "\n").encode(), sha(raw))
-    return dict(mode=mode, current_snapshot=TARGET)
+    return dict(mode=mode, current_snapshot=TARGET, legacy_test_only=True, as_of=today)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog=(
+        "Formal five-file release is disabled pending real closure of all blockers and a separate decision."))
     parser.add_argument("--vault", type=Path, required=True)
     parser.add_argument("--mode", choices=("dry-run", "promote", "rollback", "bundle-dry-run",
-                                           "bundle-apply", "bundle-rollback"), default="dry-run")
+                                           "bundle-apply", "bundle-rollback"), default="dry-run",
+                        help="promote/rollback are legacy_test_only single-pointer tests on temporary copies")
+    parser.add_argument("--as-of", type=iso, metavar="YYYY-MM-DD", help="risk expiry check date (default UTC today)")
     parser.add_argument("--target-vault", type=Path, help="separate temporary vault for bundle rehearsal")
     parser.add_argument("--require-registry-reviewed", action="store_true")
     parser.add_argument("--approved-by", default="")

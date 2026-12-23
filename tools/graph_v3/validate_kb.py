@@ -374,7 +374,7 @@ class Vault:
                     v2_packages=0, diff=diff["counts"], registry=registry, ledger=dict(
                         architecture=ledger["A"], risks=ledger["R"], warnings=ledger["W"],
                         open=sum(r["review_status"].startswith("open") for r in items.values()),
-                        pending_gate=len(pending)))
+                        pending_gate=len(pending), pending_w=[k for k in pending if k.startswith("W")]))
 
     def V8(self):
         index = load(self.root / INDEX)

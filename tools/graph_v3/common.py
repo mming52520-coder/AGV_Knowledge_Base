@@ -177,13 +177,13 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def frontmatter(text):
+def frontmatter(text, *, reject_duplicates=False):
     if not text.startswith("---\n"):
         return {}, "", text
     end = re.search(r"(?m)^---[ \t]*$", text[4:])
     require(end, "unterminated frontmatter")
     raw = text[4:4 + end.start()]
-    data = yaml.safe_load(raw) or {}
+    data = yaml.load(raw, Loader=RegisterLoader if reject_duplicates else yaml.SafeLoader) or {}
     require(isinstance(data, dict), "frontmatter must be a mapping")
     return data, raw, text[4 + end.end():]
 

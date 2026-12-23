@@ -1,10 +1,13 @@
 import io
+import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -125,6 +128,67 @@ class DualZone(Sandbox):
         self.assertEqual(first.read_bytes(), b"new edit\n")
         self.assertEqual(files, set(self.root.rglob("*")))
 
+    def test_failed_second_replace_restores_first_and_cleans_temps(self):
+        paths = list(self.originals)
+        files = set(self.root.rglob("*"))
+        replace = os.replace
+        calls = []
+
+        def fail_second(tmp, path):
+            calls.append(path)
+            if path == paths[1]:
+                self.assertNotEqual(paths[0].read_bytes(), self.originals[paths[0]])
+                raise PermissionError("second page locked")
+            replace(tmp, path)
+
+        with patch("common.os.replace", side_effect=fail_second), redirect_stderr(io.StringIO()) as report:
+            with self.assertRaisesRegex(PermissionError, "second page"):
+                self.run_sync("apply")
+        self.assertEqual(calls, [paths[0], paths[1], paths[0]])
+        self.assertIn("restored " + PILOT[0], report.getvalue())
+        self.assertEqual({p: p.read_bytes() for p in paths}, self.originals)
+        self.assertEqual(set(self.root.rglob("*")), files)
+
+    def test_rollback_keeps_external_edit_and_continues(self):
+        first, second, last = self.originals
+        files = set(self.root.rglob("*"))
+        replace = os.replace
+
+        def fail_last(tmp, path):
+            if path == last:
+                second.write_bytes(b"external edit\n")
+                raise PermissionError("third page locked")
+            replace(tmp, path)
+
+        with patch("common.os.replace", side_effect=fail_last), redirect_stderr(io.StringIO()) as report:
+            with self.assertRaisesRegex(PermissionError, "third page"):
+                self.run_sync("apply")
+        self.assertLess(report.getvalue().index("rollback failed " + PILOT[1]),
+                        report.getvalue().index("restored " + PILOT[0]))
+        self.assertEqual(first.read_bytes(), self.originals[first])
+        self.assertEqual(second.read_bytes(), b"external edit\n")
+        self.assertEqual(last.read_bytes(), self.originals[last])
+        self.assertEqual(set(self.root.rglob("*")), files)
+
+    def test_role_preview_and_unchanged_default_pilot(self):
+        extra = ["03_ROS/Interfaces/" + name + ".md" for name in
+                 ("battery-h56br-status", "chassis-state", "gps-fix-json")]
+        default = plan(ROOT, MACHINE, self.registry, PILOT)
+        self.assertTrue(all(before == after for _, before, after, *_ in default))
+        grouped = plan(ROOT, MACHINE, self.registry, PILOT, extra, group_by_role=True)
+        self.assertEqual([before == after for _, before, after, *_ in grouped[:3]], [False, True, False])
+        for change, real, sim, sub in zip(grouped[3:], ("h56br_node", "chassis_bridge", "gps_nmea_to_fix_json"),
+                                           ("sim_h56br", "ackermann_bridge", "sim_gps"),
+                                           ("无静态记录", "`sim_h56br`", "无静态记录")):
+            summary = change[4]
+            self.assertIn(f"发布者（实车/通用） `{real}`。", summary)
+            self.assertIn(f"发布者（仿真） `{sim}`。", summary)
+            self.assertIn(f"订阅者（仿真） {sub}。", summary)
+            real_subs, = [line for line in summary.splitlines() if "订阅者（实车/通用）" in line]
+            self.assertNotIn("sim_h56br", real_subs)
+        with self.assertRaisesRegex(ValueError, "dry-run"):
+            sync(self.root, MACHINE, self.registry, PILOT, mode="apply", group_by_role=True)
+
     def test_preview_never_widens_pilot(self):
         extra = ["03_ROS/Interfaces/" + name + ".md" for name in
                  ("battery-h56br-status", "chassis-state", "gps-fix-json")]
@@ -214,6 +278,18 @@ class DualZone(Sandbox):
 
 
 class Registers(Sandbox):
+    def test_endpoint_levels_and_gate(self):
+        ledger = Vault(ROOT, TARGET).V7()["ledger"]
+        self.assertEqual((ledger["open"], ledger["pending_gate"]), (50, 42))
+        self.assertEqual(ledger["pending_w"], ["W01", "W05", "W09", "W10"])
+        data = read_register(self.ledger)
+        for item in data["dynamic_endpoints"]:
+            self.assertEqual(item["severity"], "high" if item["ledger_id"] in ledger["pending_w"] else "warning")
+        data["dynamic_endpoints"][0]["severity"] = "warning"
+        self.save(self.ledger, data)
+        with self.assertRaisesRegex(ValueError, "downgrade W01"):
+            review_items(self.history, MACHINE)
+
     def test_registry_reconciles_content_and_counts(self):
         args = (self.registry, load(MACHINE / DIFF), rows(H / "Snapshots/code-v1/entities.jsonl"),
                 rows(MACHINE / "entities.jsonl"))
@@ -260,8 +336,11 @@ class Promotion(Sandbox):
         data = read_register(self.ledger)
         record = self.root / "06_Test_Record/trial.md"
         record.parent.mkdir(exist_ok=True)
-        record.write_text("Synthetic test fixture\n", "utf-8")
-        for item in data["architecture_topics"] + data["machine_risks"]:
+        blockers = [r for group in ("architecture_topics", "machine_risks", "dynamic_endpoints")
+                    for r in data[group] if r["severity"] in ("blocking", "high")]
+        record.write_text("---\ntype: test\nstatus: passed\n---\nSynthetic test fixture\n" +
+                          "".join(r["ledger_id"] + " passed\n" for r in blockers), "utf-8")
+        for item in blockers:
             item.update(review_status="closed", signoff_by="reviewer", signoff_date="2026-12-21",
                         verification_record_ref=record.relative_to(self.root).as_posix())
         return data
@@ -284,6 +363,63 @@ class Promotion(Sandbox):
         with self.assertRaisesRegex(ValueError, "A01"):
             decide(self.root, "promote", **self.approval)
         self.assertEqual(self.pointer.read_bytes(), self.initial)
+
+    def test_evidence_requires_final_record_and_body_anchor(self):
+        item = self.signed_copy()["machine_risks"][0]
+        record = self.root / item["verification_record_ref"]
+        header = "---\ntype: test\nstatus: passed\n---\n"
+        for text in ("", "R01 passed", header, header + "  \n", header + "unrelated note",
+                     header + "A01, W01 verified", header + "XR01 R010 R01_extra", header + "# R01、A01",
+                     header + "<!-- R01 -->", "---\ntype: test\nstatus: passed\nid: R01\n---\nother",
+                     "---\nstatus: passed\n---\nR01 passed", "---\ntype: test\n---\nR01 passed",
+                     "---\ntype: test\nstatus: draft\nstatus: passed\n---\nR01 passed",
+                     "---\ntype: [\n---\nR01 passed", "---\ntype: note\nstatus: passed\n---\nR01 passed"):
+            with self.subTest(text=text):
+                record.write_text(text, "utf-8")
+                self.assertFalse(signed(item, self.root))
+        for state in ("draft", "planned", "open", "in_progress", "failed", "", "null"):
+            record.write_text(header.replace("passed", state) + "R01 checked", "utf-8")
+            self.assertFalse(signed(dict(item, review_status="accepted"), self.root), state)
+        for raw in (b"", b"R01"):
+            (self.root / "attachment.pdf").write_bytes(raw)
+            self.assertFalse(signed(dict(item, verification_record_ref="attachment.pdf"), self.root))
+
+    def test_shared_final_report_only_covers_named_items(self):
+        item = self.signed_copy()["machine_risks"][0]
+        record = self.root / item["verification_record_ref"]
+        for kind, state in (("test", "passed"), ("issue", "closed"), ("decision", "verified"),
+                            ("review_record", "completed")):
+            record.write_text(f"---\ntype: {kind}\nstatus: {state}\n---\n核对R01通过，A01、W01 通过。\n", "utf-8")
+            for status in ("verified", "closed", "resolved", "approved", "signed_off", "accepted"):
+                for key in ("A01", "R01", "W01", "R02"):
+                    with self.subTest(kind=kind, status=status, key=key):
+                        self.assertEqual(signed(dict(item, review_status=status, ledger_id=key), self.root),
+                                         key != "R02")
+
+    def test_risk_as_of_cli_utc_and_inclusive_bounds(self):
+        data = self.signed_copy()
+        item = data["machine_risks"][0]
+        item.update(review_status="accepted_risk", verification_record_ref=None,
+                    risk_acceptance_reason="synthetic exception", scope_limit="fixture", expiry_date="2026-12-22")
+        self.save(self.ledger, data)
+        self.assertTrue(signed(item, self.root, "2026-12-22"))
+        self.assertFalse(signed(item, self.root, "2026-12-23"))
+        self.assertFalse(signed(item, self.root, "2026-02-30"))
+        self.assertFalse(signed(dict(item, signoff_date="2026-12-23"), self.root, "2026-12-20"))
+        for key in ("signoff_by", "signoff_date", "scope_limit", "risk_acceptance_reason"):
+            self.assertFalse(signed(dict(item, **{key: "TBD"}), self.root, "2026-12-22"))
+        with patch("promote_snapshot.datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 23, tzinfo=timezone.utc)
+            self.assertFalse(signed(item, self.root))
+            clock.now.assert_called_once_with(timezone.utc)
+        args = [sys.executable, str(ROOT / "tools/graph_v3/promote_snapshot.py"), "--vault", str(self.root),
+                "--mode", "dry-run", "--as-of"]
+        for day, pending in (("2026-12-22", []), ("2026-12-23", ["R01"])):
+            result = json.loads(subprocess.check_output([*args, day]))
+            self.assertEqual((result["as_of"], result["pending"]), (day, pending))
+        invalid = subprocess.run([*args, "20261222"], capture_output=True)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn(b"--as-of", invalid.stderr)
 
     def test_risk_acceptance_requires_scoped_current_exception(self):
         data = self.signed_copy()
@@ -321,7 +457,8 @@ class Promotion(Sandbox):
         preview = decide(self.root)
         self.assertFalse(preview["eligible"])
         self.assertEqual(preview["missing"], ["--approved-by", "--decision-id"])
-        self.assertEqual(len(preview["pending"]), 38)
+        expected = [f"A{i:02}" for i in range(1, 11)] + [f"R{i:02}" for i in range(1, 29)]
+        self.assertEqual(preview["pending"], expected + ["W01", "W05", "W09", "W10"])
         with self.assertRaisesRegex(ValueError, "A01.*A10.*R01.*R28"):
             decide(self.root, "promote", **self.approval)
         with self.assertRaisesRegex(ValueError, "no promoted"):
@@ -352,7 +489,11 @@ class Promotion(Sandbox):
         before = {p.name: sha(p.read_bytes()) for p in self.machine.iterdir()}
         self.assertTrue(decide(self.root, **self.approval)["eligible"])
         self.assertEqual(self.initial, self.pointer.read_bytes())
-        decide(self.root, "promote", **self.approval)
+        with patch("promote_snapshot.temporary_copy", return_value=False), self.assertRaisesRegex(
+                ValueError, "legacy_test_only"):
+            decide(self.root, "promote", **self.approval)
+        self.assertEqual(self.initial, self.pointer.read_bytes())
+        self.assertTrue(decide(self.root, "promote", **self.approval)["legacy_test_only"])
         current = load(self.pointer)
         self.assertEqual(current["current_snapshot"], TARGET)
         self.assertEqual(current["decision_id"], "trial-01")
@@ -361,7 +502,7 @@ class Promotion(Sandbox):
         with self.assertRaises(ValueError):
             decide(self.root, "promote", **self.approval)
         self.ledger.unlink()
-        decide(self.root, "rollback")
+        self.assertTrue(decide(self.root, "rollback")["legacy_test_only"])
         self.assertEqual(self.initial, self.pointer.read_bytes())
         self.assertEqual(before, {p.name: sha(p.read_bytes()) for p in self.machine.iterdir()})
 
@@ -383,6 +524,34 @@ class Bundle(Sandbox):
                 decide(ROOT, "bundle-apply", target_vault=target)
         self.assertFalse(self.manifest.exists())
         self.assertEqual(self.before, read_bundle(self.root))
+
+    def test_manifest_survives_planner_change_and_partial_rollback(self):
+        decide(ROOT, "bundle-apply", target_vault=self.root)
+        saved, after = load(self.manifest), read_bundle(self.root)
+        for name in BUNDLE:
+            self.assertTrue(saved[name]["tool_version"])
+            self.assertEqual(saved[name]["text"].encode(), self.before[name])
+            self.assertEqual(saved[name]["sha256"], sha(self.before[name]))
+            self.assertEqual(saved[name]["after_sha256"], sha(after[name]))
+        (self.root / INDEX).write_bytes(self.before[INDEX])
+        with patch("promote_snapshot.bundle_plan", side_effect=AssertionError("wording changed")) as planner:
+            decide(ROOT, "bundle-rollback", target_vault=self.root)
+            planner.assert_not_called()
+        self.assertEqual(read_bundle(self.root), self.before)
+        self.assertFalse(self.manifest.exists())
+
+    def test_corrupt_manifest_rejected_before_any_write(self):
+        decide(ROOT, "bundle-apply", target_vault=self.root)
+        after = read_bundle(self.root)
+        for field in ("text", "sha256", "after_sha256"):
+            saved = load(self.manifest)
+            backup = self.manifest.read_bytes()
+            saved[NAV[0]][field] = "0" * 64
+            self.manifest.write_text(json.dumps(saved), "utf-8")
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "rollback drift"):
+                decide(ROOT, "bundle-rollback", target_vault=self.root)
+            self.assertEqual(read_bundle(self.root), after)
+            self.manifest.write_bytes(backup)
 
     def test_bundle_v6_and_byte_exact_rollback(self):
         decide(ROOT, "bundle-apply", target_vault=self.root)

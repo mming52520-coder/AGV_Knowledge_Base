@@ -53,7 +53,7 @@ def display(values):
     return "、".join(f"`{v}`" for v in sorted(values)) or "无静态记录"
 
 
-def summarize(meta, name, registry, diff, entities, nodes):
+def summarize(meta, name, registry, diff, entities, nodes, packages=None):
     match, = [r for r in diff["matched"] if r["before"]["path"] == name]
     key = match["logical_entity_uid"]
     require(meta["id"] == match["baseline_uid"], "V1 identity drift " + name)
@@ -71,7 +71,17 @@ def summarize(meta, name, registry, diff, entities, nodes):
         subs = [k for k, n in nodes.items() if topic in n["subscribes"]]
         old, new = meta["message_type"], fact["message_type"]
         change = f"`{old}` → `{new}`" if old != new else f"`{new}`（与 V1 相同）"
-        lines += [f"- 消息类型 {change}。", f"- 发布者 {display(pubs)}。", f"- 订阅者 {display(subs)}。"]
+        lines.append(f"- 消息类型 {change}。")
+        for label, peers in (("发布者", pubs), ("订阅者", subs)):
+            if packages is None:
+                lines.append(f"- {label} {display(peers)}。")
+                continue
+            real, simulation = [], []
+            for peer in peers:
+                role = packages[nodes[peer]["package"]]["role"]
+                require(role in ("core_real", "compat", "sim_or_debug"), "unknown package role " + peer)
+                (simulation if role == "sim_or_debug" else real).append(peer)
+            lines += [f"- {label}（实车/通用） {display(real)}。", f"- {label}（仿真） {display(simulation)}。"]
         if topic == "/chassis/cmd":
             require(pubs == ["motion_arbiter"] and subs == ["execution_supervisor"], "chassis authority drift")
             lines.append("- 唯一发布权归 `motion_arbiter`，由 `execution_supervisor` 分发驱动、转向和制动命令。")
@@ -97,7 +107,7 @@ def summarize(meta, name, registry, diff, entities, nodes):
     return "\n".join(lines)
 
 
-def plan(vault, machine, registry_path, names, preview_extra_paths=()):
+def plan(vault, machine, registry_path, names, preview_extra_paths=(), group_by_role=False):
     root = vault.resolve()
     paths = [*names, *preview_extra_paths]
     require(paths and set(names) <= set(PILOT) and len(paths) == len(set(paths)), "invalid pilot whitelist")
@@ -110,7 +120,8 @@ def plan(vault, machine, registry_path, names, preview_extra_paths=()):
     require(registry["baseline_snapshot"] == diff["baseline_snapshot"] == BASE and
             diff["target_snapshot"] == TARGET, "snapshot pair drift")
     entities = rows(machine / "entities.jsonl")
-    nodes = build(manifest, entities, rows(machine / "relations.jsonl"), [])["nodes"]
+    index = build(manifest, entities, rows(machine / "relations.jsonl"), [])
+    packages = index["packages"] if group_by_role else None
     by_uid = {uid(e): e for e in entities}
     changes = []
     for name in paths:
@@ -121,7 +132,7 @@ def plan(vault, machine, registry_path, names, preview_extra_paths=()):
                 "invalid encoding or whitespace " + name)
         try:
             meta, _, _ = frontmatter(text)
-            summary = summarize(meta, name, registry, diff, by_uid, nodes)
+            summary = summarize(meta, name, registry, diff, by_uid, index["nodes"], packages)
             updated, position = update_zone(text, summary)
         except (KeyError, ValueError, TypeError) as err:
             raise ValueError(f"{name} {err}") from err
@@ -129,20 +140,43 @@ def plan(vault, machine, registry_path, names, preview_extra_paths=()):
     return changes
 
 
-def sync(vault, machine, registry, names, mode="dry-run", preview_extra_paths=(), read_only_preview=False):
+def apply_batch(root, changes):
+    for name, *_, digest in changes:
+        require(name in PILOT, "invalid pilot whitelist")
+        check_digest(root / name, digest)
+    written = []
+    try:
+        for name, before, after, _, _, digest in changes:
+            if before == after:
+                continue
+            data = after.encode("utf-8")
+            backup = (name, before.encode("utf-8"), digest, sha(data))
+            atomic_replace(root / name, data, digest)
+            written.append(backup)
+    except Exception:
+        for name, original, digest, installed in reversed(written):
+            try:
+                atomic_replace(root / name, original, installed)
+                check_digest(root / name, digest)
+            except (OSError, ValueError) as err:
+                print("rollback failed", name, err, file=sys.stderr)
+            else:
+                print("restored", name, file=sys.stderr)
+        raise
+
+
+def sync(vault, machine, registry, names, mode="dry-run", preview_extra_paths=(), read_only_preview=False,
+         group_by_role=False):
     root = vault.resolve()
     require(mode in ("dry-run", "apply"), "invalid mode")
-    require(mode == "dry-run" or not (preview_extra_paths or read_only_preview), "preview requires dry-run")
+    require(mode == "dry-run" or not (preview_extra_paths or read_only_preview or group_by_role),
+            "preview requires dry-run")
     require(not preview_extra_paths or read_only_preview or temporary_copy(root),
             "use a temporary copy or --read-only-preview")
-    changes = plan(root, machine, registry, names, preview_extra_paths)
+    changes = plan(root, machine, registry, names, preview_extra_paths, group_by_role)
     if mode == "apply":
-        for name, *_, digest in changes:
-            require(name in PILOT, "invalid pilot whitelist")
-            check_digest(root / name, digest)
-    for name, before, after, position, _, digest in changes:
-        if mode == "apply" and before != after:
-            atomic_replace(root / name, after.encode("utf-8"), digest)
+        apply_batch(root, changes)
+    for name, before, after, position, _, _ in changes:
         print(name, position, "0 diff" if before == after else mode)
         if mode == "dry-run" and before != after:
             sys.stdout.writelines(difflib.unified_diff(before.splitlines(True), after.splitlines(True),
@@ -156,12 +190,15 @@ def main():
     parser.add_argument("--whitelist")
     parser.add_argument("--preview-extra-paths", nargs="+", help="additional strong-key topics, dry-run only")
     parser.add_argument("--read-only-preview", action="store_true", help="allow previews on the source vault")
+    parser.add_argument("--group-by-role", action="store_true",
+                        help="split topic peers by real/common and simulation package roles, dry-run only")
     parser.add_argument("--mode", choices=("dry-run", "apply"), default="dry-run")
     args = parser.parse_args()
     try:
         extra = [p.strip() for arg in args.preview_extra_paths or [] for p in arg.split(",")]
         names = whitelist(args.whitelist) if args.whitelist is not None else []
-        sync(args.vault, args.v3_machine, args.registry, names, args.mode, extra, args.read_only_preview)
+        sync(args.vault, args.v3_machine, args.registry, names, args.mode, extra, args.read_only_preview,
+             args.group_by_role)
     except (ValueError, OSError, KeyError, TypeError, yaml.YAMLError) as err:
         parser.error(str(err))
 
