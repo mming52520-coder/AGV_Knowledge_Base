@@ -1,0 +1,15 @@
+# 工具源码与测试（留仓内但不参与 Agent 业务检索）
+00_System/Graph_History/Tools/
+
+# 历史快照与差异的逐实体碎片及大体积机读原始文件
+00_System/Graph_History/Snapshots/*/Entities/
+00_System/Graph_History/Snapshots/*/Machine/
+00_System/Graph_History/Snapshots/*/*.jsonl
+00_System/Graph_History/Changes/*/Entities/
+
+# 工程资料原始 JSONL 数据
+11_Engineering_Materials/_data/
+
+# Obsidian 本地配置
+.obsidian/
+tools/

@@ -1,0 +1,691 @@
+# 本台账是人工签审真相源，禁止快照提取器或差异生成器自动覆写。
+# src/ 相对于三号车源码提交，其他路径相对于知识库。line 指向首要证据行。
+# 签审时填入 06_Test_Record/ 下的记录引用、签署人及带双引号的 ISO 日期。
+target_snapshot: code-v3-b86c5818
+source_commit: b86c581815f850c3acc51bd339d61b6c41476543
+updated: "2026-12-21"
+
+# A01–A10 对应 Stage 2 交接报告 §6.1。blocking 表示升格前需签审，序号表示复核顺序。
+architecture_topics:
+- ledger_id: A01
+  category: architecture
+  severity: blocking
+  source_path: src/bringup/launch/real/system_real.launch
+  line: 7
+  summary: 实车制动默认 mock 且 emergency_only_brake=true。逐入口核实后端覆盖和独立机械动作记录。
+  owner_role: 制动与安全负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: A02
+  category: architecture
+  severity: blocking
+  source_path: src/agv_execution/src/motion_arbiter_node.cpp
+  line: 321
+  summary: /chassis/cmd 改用 agv_interfaces/ChassisCommand。核实 motion_arbiter 唯一发布权、授权模式及 execution_supervisor 的订阅。
+  owner_role: 控制与集成负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: A03
+  category: architecture
+  severity: blocking
+  source_path: src/agv_execution/src/execution_supervisor_node.cpp
+  line: 845
+  summary: 核对 manual_control 的遥控、允许运动和无锁存条件，分别验证人工倒车、自动倒车、前进限速和故障门控。
+  owner_role: 控制与底盘负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: A04
+  category: architecture
+  severity: blocking
+  source_path: src/dyp_ultrasonic_driver/config/mixed_ultrasonic.yaml
+  line: 20
+  summary: FC04 前超声零值可能来自无回波、盲区或故障。核实探头型号、装车参数和实测记录。
+  owner_role: 感知、硬件与安全负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: A05
+  category: architecture
+  severity: blocking
+  source_path: src/bringup/launch/real/perception_stack.launch
+  line: 16
+  summary: 双超声复位服务依赖 replace_right_ultrasonic 互斥。核查调试和启动覆盖下的唯一提供者。
+  owner_role: 感知与启动集成负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: A06
+  category: architecture
+  severity: blocking
+  source_path: src/chassis_controller/src/chassis_bridge.cpp
+  line: 1317
+  summary: 核查实车与仿真底盘、升降同名服务隔离，以及双磁板代理和左右读头的复位服务重映射。
+  owner_role: 集成、底盘与执行器负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: A07
+  category: architecture
+  severity: blocking
+  source_path: src/agv_execution/src/execution_supervisor_node.cpp
+  line: 177
+  summary: /execution/unpark 为兼容空操作。分别核对 /charge_berth/state 泊位事务与 /execution/state 停稳证据。
+  owner_role: 任务、泊位与执行负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: A08
+  category: architecture
+  severity: blocking
+  source_path: src/agv_odometry/src/odometry_localization_node.cpp
+  line: 234
+  summary: /odom 与 /fused_odom 共用融合状态。核实角速度来源、输入失鲜时的发布行为与旧定位职责承接。
+  owner_role: 定位与导航负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: A09
+  category: architecture
+  severity: blocking
+  source_path: 01_Project_AGV/车辆与代码演进时间线.md
+  line: 35
+  summary: 核对 trajectory_recorder 拆包、steering_remote 转入 agv_steering_controller 的车型范围，以及 4 包 16 对直接运行依赖缺口。
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: A10
+  category: architecture
+  severity: blocking
+  source_path: src/agv_mqtt_bridge/config/agv_mqtt_bridge.yaml
+  line: 52
+  summary: 上游 MQTT 连接与凭据字段已跟踪，值为 [REDACTED]。复核分发边界、历史暴露和凭据轮换记录。
+  owner_role: 外部通信与配置管理负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+
+# Rxx 对应 Machine/risks.jsonl 的第 xx 行，保留原 high 级别。
+machine_risks:
+- ledger_id: R01
+  category: safety_default
+  severity: high
+  source_path: src/bringup/launch/real/system_real.launch
+  line: 7
+  summary: electric_brake_backend=mock · 模拟后端反馈不能证明机械制动动作。
+  default: mock
+  owner_role: 制动与安全负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R02
+  category: safety_default
+  severity: high
+  source_path: src/bringup/launch/real/system_real_loop.launch
+  line: 24
+  summary: electric_brake_backend=mock · 模拟后端反馈不能证明机械制动动作。
+  default: mock
+  owner_role: 制动与安全负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R03
+  category: safety_default
+  severity: high
+  source_path: src/bringup/launch/real/system_real_single.launch
+  line: 5
+  summary: electric_brake_backend=mock · 模拟后端反馈不能证明机械制动动作。
+  default: mock
+  owner_role: 制动与安全负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R04
+  category: safety_default
+  severity: high
+  source_path: src/bringup/launch/real/system_real_test.launch
+  line: 11
+  summary: electric_brake_backend=mock · 模拟后端反馈不能证明机械制动动作。
+  default: mock
+  owner_role: 制动与安全负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R05
+  category: service_collision
+  severity: high
+  source_path: src/dyp_ultrasonic_driver/src/dyp_ultrasonic_node.cpp
+  line: 361
+  summary: /ultrasonic/reset_reconnect · dyp_ultrasonic_node / mixed_ultrasonic_node · mutually_exclusive replace_right_ultrasonic · 同名服务需核对唯一提供者及启动隔离。
+  default: 'true'
+  launch: src/bringup/launch/real/perception_stack.launch
+  switch: replace_right_ultrasonic
+  owner_role: 感知与启动集成负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R06
+  category: safety_default
+  severity: high
+  source_path: src/bringup/launch/real/system_real.launch
+  line: 5
+  summary: emergency_only_brake=true · 仅紧急制动默认开启，需复核实车覆盖。
+  default: 'true'
+  owner_role: 制动与安全负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R07
+  category: safety_default
+  severity: high
+  source_path: src/bringup/launch/sim/system_sim.launch
+  line: 4
+  summary: emergency_only_brake=true · 仅紧急制动默认开启，需复核实车覆盖。
+  default: 'true'
+  owner_role: 制动与安全负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R08
+  category: safety_default
+  severity: high
+  source_path: src/dyp_ultrasonic_driver/config/mixed_ultrasonic.yaml
+  line: 20
+  summary: front.no_echo_raw=0 · FC04 前探头零值也可能来自盲区或故障，不能据此判净空。
+  default: 0
+  owner_role: 感知、硬件与安全负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R09
+  category: missing_runtime_dependency
+  severity: high
+  source_path: src/bringup/launch/real/system_real.launch
+  line: 133
+  summary: bringup → agv_execution · Launch 直接引用缺少包级运行声明，按部署入口核对。
+  launch_files:
+  - src/bringup/launch/real/system_real.launch
+  - src/bringup/launch/sim/system_sim.launch
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R10
+  category: missing_runtime_dependency
+  severity: high
+  source_path: src/trajectory_recorder/launch/control_mode_manager.launch
+  line: 12
+  summary: trajectory_recorder → agv_execution · Launch 直接引用缺少包级运行声明，按部署入口核对。
+  launch_files:
+  - src/trajectory_recorder/launch/control_mode_manager.launch
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R11
+  category: missing_runtime_dependency
+  severity: high
+  source_path: src/bringup/launch/commissioning/serial_hardware_verify.launch
+  line: 69
+  summary: bringup → agv_imu_driver · Launch 直接引用缺少包级运行声明，按部署入口核对。
+  launch_files:
+  - src/bringup/launch/commissioning/serial_hardware_verify.launch
+  - src/bringup/launch/real/perception_stack.launch
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R12
+  category: missing_runtime_dependency
+  severity: high
+  source_path: src/trajectory_recorder/launch/decision_chain.launch
+  line: 53
+  summary: trajectory_recorder → agv_mission · Launch 直接引用缺少包级运行声明，按部署入口核对。
+  launch_files:
+  - src/trajectory_recorder/launch/decision_chain.launch
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R13
+  category: missing_runtime_dependency
+  severity: high
+  source_path: src/agv_simulation/launch/wall_pid_validation.launch
+  line: 46
+  summary: agv_simulation → agv_navigation · Launch 直接引用缺少包级运行声明，按部署入口核对。
+  launch_files:
+  - src/agv_simulation/launch/wall_pid_validation.launch
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R14
+  category: missing_runtime_dependency
+  severity: high
+  source_path: src/bringup/launch/commissioning/uturn_fusion_shadow.launch
+  line: 8
+  summary: bringup → agv_navigation · Launch 直接引用缺少包级运行声明，按部署入口核对。
+  launch_files:
+  - src/bringup/launch/commissioning/uturn_fusion_shadow.launch
+  - src/bringup/launch/real/system_real.launch
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R15
+  category: missing_runtime_dependency
+  severity: high
+  source_path: src/trajectory_recorder/launch/decision_chain.launch
+  line: 67
+  summary: trajectory_recorder → agv_navigation · Launch 直接引用缺少包级运行声明，按部署入口核对。
+  launch_files:
+  - src/trajectory_recorder/launch/decision_chain.launch
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R16
+  category: missing_runtime_dependency
+  severity: high
+  source_path: src/bringup/launch/real/system_real.launch
+  line: 123
+  summary: bringup → agv_odometry · Launch 直接引用缺少包级运行声明，按部署入口核对。
+  launch_files:
+  - src/bringup/launch/real/system_real.launch
+  - src/bringup/launch/sim/system_sim.launch
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R17
+  category: missing_runtime_dependency
+  severity: high
+  source_path: src/bringup/launch/commissioning/serial_hardware_verify.launch
+  line: 103
+  summary: bringup → agv_steering_controller · Launch 直接引用缺少包级运行声明，按部署入口核对。
+  launch_files:
+  - src/bringup/launch/commissioning/serial_hardware_verify.launch
+  - src/bringup/launch/real/system_real.launch
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R18
+  category: missing_runtime_dependency
+  severity: high
+  source_path: src/remote_ctrl/launch/steering_motor_only.launch
+  line: 16
+  summary: remote_ctrl → agv_steering_controller · Launch 直接引用缺少包级运行声明，按部署入口核对。
+  launch_files:
+  - src/remote_ctrl/launch/steering_motor_only.launch
+  - src/remote_ctrl/launch/steering_only.launch
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R19
+  category: missing_runtime_dependency
+  severity: high
+  source_path: src/agv_simulation/launch/reverse_dock_capture_rig.launch
+  line: 19
+  summary: agv_simulation → bringup · Launch 直接引用缺少包级运行声明，按部署入口核对。
+  launch_files:
+  - src/agv_simulation/launch/reverse_dock_capture_rig.launch
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R20
+  category: missing_runtime_dependency
+  severity: high
+  source_path: src/bringup/launch/real/system_real.launch
+  line: 104
+  summary: bringup → feed_push_scheduler · Launch 直接引用缺少包级运行声明，按部署入口核对。
+  launch_files:
+  - src/bringup/launch/real/system_real.launch
+  - src/bringup/launch/real/system_real_loop.launch
+  - src/bringup/launch/real/system_real_single.launch
+  - src/bringup/launch/real/system_real_test.launch
+  - src/bringup/launch/sim/system_loop_two_pair_sim.launch
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R21
+  category: missing_runtime_dependency
+  severity: high
+  source_path: src/bringup/launch/commissioning/serial_hardware_verify.launch
+  line: 87
+  summary: bringup → light_manager · Launch 直接引用缺少包级运行声明，按部署入口核对。
+  launch_files:
+  - src/bringup/launch/commissioning/serial_hardware_verify.launch
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R22
+  category: missing_runtime_dependency
+  severity: high
+  source_path: src/bringup/launch/commissioning/serial_hardware_verify.launch
+  line: 45
+  summary: bringup → new_encoder_driver · Launch 直接引用缺少包级运行声明，按部署入口核对。
+  launch_files:
+  - src/bringup/launch/commissioning/serial_hardware_verify.launch
+  - src/bringup/launch/real/perception_stack.launch
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R23
+  category: missing_runtime_dependency
+  severity: high
+  source_path: src/agv_simulation/launch/wall_pid_validation.launch
+  line: 48
+  summary: agv_simulation → trajectory_recorder · Launch 直接引用缺少包级运行声明，按部署入口核对。
+  launch_files:
+  - src/agv_simulation/launch/wall_pid_validation.launch
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R24
+  category: missing_runtime_dependency
+  severity: high
+  source_path: src/remote_ctrl/launch/remote_ctrl.launch
+  line: 21
+  summary: remote_ctrl → trajectory_recorder · Launch 直接引用缺少包级运行声明，按部署入口核对。
+  launch_files:
+  - src/remote_ctrl/launch/remote_ctrl.launch
+  owner_role: 架构师、包维护人与部署负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R25
+  category: service_collision
+  severity: high
+  source_path: src/agv_simulation/src/ackermann_bridge.py
+  line: 210
+  summary: /chassis/set_propulsion_quiescence · ackermann_bridge / chassis_bridge · separate_real_sim_entries · 同名服务需核对唯一提供者及启动隔离。
+  entries:
+  - src/agv_simulation/launch/spawn_agv.launch
+  - src/chassis_controller/launch/chassis_bridge.launch
+  owner_role: 集成、底盘与执行器负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R26
+  category: service_collision
+  severity: high
+  source_path: src/me3_lift_controller/src/me3_lift_controller_node.cpp
+  line: 126
+  summary: /lift/vertical/reset_reconnect · me3_lift_controller_node / sim_lift_driver · separate_real_sim_entries · 同名服务需核对唯一提供者及启动隔离。
+  entries:
+  - src/bringup/launch/sim/system_sim.launch
+  - src/me3_lift_controller/launch/lift_commissioning_stop_only.launch
+  - src/me3_lift_controller/launch/lift_execution_stack.launch
+  owner_role: 集成、底盘与执行器负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R27
+  category: sensitive_config
+  severity: high
+  source_path: src/agv_mqtt_bridge/config/agv_mqtt_bridge.yaml
+  line: 52
+  summary: mqtt.broker_host、mqtt.broker_port、mqtt.client_id、mqtt.password、mqtt.username [REDACTED] · 已跟踪连接配置，核查分发范围及凭据轮换。
+  owner_role: 外部通信与配置管理负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: R28
+  category: service_collision
+  severity: high
+  source_path: src/magnetic_controlled_motor/scripts/dual_mag_reset_proxy.py
+  line: 16  # 默认服务名，实际注册调用见第 23 行。
+  summary: /mag_sensor/reset_reconnect · dual_mag_reset_proxy / mag_sensor_reader · launch_override  /mag/left/reset_reconnect /mag/right/reset_reconnect · 同名服务需核对唯一提供者及启动隔离。
+  launch: src/magnetic_controlled_motor/launch/dual_mag_left_right.launch
+  remapped:
+  - /mag/left/reset_reconnect
+  - /mag/right/reset_reconnect
+  owner_role: 集成、底盘与执行器负责人
+  review_status: open_pending_review
+  implementation_evidence: unverified_in_field
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+
+# Wxx 对应 Machine/extraction-warnings.jsonl 的第 xx 行。动态端点须由运行证据补全。
+dynamic_endpoints:
+- ledger_id: W01
+  category: dynamic_endpoint
+  severity: high
+  source_path: src/agv_execution/src/motion_arbiter_node.cpp
+  line: 135
+  summary: 动态订阅，核对实际参数、命名空间和运行图中的端点。
+  predicate: subscribes
+  owner_role: 运动仲裁负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: W02
+  category: dynamic_endpoint
+  severity: warning
+  source_path: src/agv_mqtt_bridge/scripts/agv_mqtt_bridge.py
+  line: 2009
+  summary: 动态订阅，核对实际参数、命名空间和运行图中的端点。
+  predicate: subscribes
+  owner_role: 外部通信负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: W03
+  category: dynamic_endpoint
+  severity: warning
+  source_path: src/agv_mqtt_bridge/scripts/agv_mqtt_bridge.py
+  line: 2034
+  summary: 动态订阅，核对实际参数、命名空间和运行图中的端点。
+  predicate: subscribes
+  owner_role: 外部通信负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: W04
+  category: dynamic_endpoint
+  severity: warning
+  source_path: src/agv_navigation/src/staged_navigation_erpm_odom_observer_node.cpp
+  line: 281
+  summary: 动态订阅，核对实际参数、命名空间和运行图中的端点。
+  predicate: subscribes
+  owner_role: 导航负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: W05
+  category: dynamic_endpoint
+  severity: high
+  source_path: src/safety_supervisor/src/reset_button_node.cpp
+  line: 34
+  summary: 动态订阅，核对实际参数、命名空间和运行图中的端点。
+  predicate: subscribes
+  owner_role: 安全复位负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: W06
+  category: dynamic_endpoint
+  severity: warning
+  source_path: src/agv_navigation/src/staged_navigation_manager_node.cpp
+  line: 357
+  summary: 动态订阅，核对实际参数、命名空间和运行图中的端点。
+  predicate: subscribes
+  owner_role: 导航负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: W07
+  category: dynamic_endpoint
+  severity: warning
+  source_path: src/safety_supervisor/src/safety_supervisor_node.cpp
+  line: 360
+  summary: 动态订阅，核对实际参数、命名空间和运行图中的端点。
+  predicate: subscribes
+  owner_role: 安全监督负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: W08
+  category: dynamic_endpoint
+  severity: warning
+  source_path: src/trajectory_recorder/scripts/runtime_rosgraph_audit.py
+  line: 525
+  summary: 动态订阅，核对实际参数、命名空间和运行图中的端点。
+  predicate: subscribes
+  owner_role: 运行图审计负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: W09
+  category: dynamic_endpoint
+  severity: high
+  source_path: src/me3_lift_controller/src/lift_execution_supervisor_node.cpp
+  line: 54
+  summary: 动态服务端，核对实际参数、命名空间和运行图中的端点。
+  predicate: provides_services
+  owner_role: 升降执行负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: W10
+  category: dynamic_endpoint
+  severity: high
+  source_path: src/me3_lift_controller/src/lift_execution_supervisor_node.cpp
+  line: 56
+  summary: 动态服务端，核对实际参数、命名空间和运行图中的端点。
+  predicate: provides_services
+  owner_role: 升降执行负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: W11
+  category: dynamic_endpoint
+  severity: warning
+  source_path: src/me3_lift_controller/src/lift_execution_supervisor_node.cpp
+  line: 58
+  summary: 动态服务端，核对实际参数、命名空间和运行图中的端点。
+  predicate: provides_services
+  owner_role: 升降执行负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null
+- ledger_id: W12
+  category: dynamic_endpoint
+  severity: warning
+  source_path: src/agv_simulation/tools/run_wall_pid_gazebo.py
+  line: 59
+  summary: 动态发布，核对实际参数、命名空间和运行图中的端点。
+  predicate: publishes
+  owner_role: 仿真负责人
+  review_status: open_pending_review
+  implementation_evidence: static_only
+  verification_record_ref: null
+  signoff_by: null
+  signoff_date: null

@@ -46,3 +46,14 @@ tags: [AGV, ROS, Interface]
 - [[../Packages/agv_mqtt_bridge]]
 
 - [[../ROS接口目录|返回接口目录]]
+
+## 现行代码事实（V3 候选自动同步区）
+<!-- codex:auto:start -->
+- 三号车静态候选 `code-v3-b86c5818` · `candidate_pending_review` · 来源 `test@b86c5818`，部署待核。
+- 匹配方式 `strong_key` · V3 UID `agv:ros:topic:/odom`。
+- 消息类型 `nav_msgs/Odometry`（与 V1 相同）。
+- 发布者 `odometry_localization`。
+- 订阅者 `agv_mqtt_bridge`、`charge_berth_coordinator`、`execution_supervisor`、`staged_navigation_erpm_odom_observer`。
+- 同源输出 · `/odom` 与 `/fused_odom` 共享融合状态，不能互作独立定位证据。
+- [[00_System/Graph_History/Snapshots/code-v3-b86c5818/V3快照说明|V3 快照说明]] · [[00_System/Graph_History/Changes/code-v1-e8a1b3d__code-v3-b86c5818/_index|V1 → V3 差异汇总]]
+<!-- codex:auto:end -->

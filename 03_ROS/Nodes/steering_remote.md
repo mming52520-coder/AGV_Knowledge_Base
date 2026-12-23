@@ -50,6 +50,17 @@ tags: [AGV, ROS, Node, trajectory_recorder]
 
 三号车 Bringup 默认启动；一号车使用旧 motor_control。
 
+## 现行代码事实（V3 候选自动同步区）
+<!-- codex:auto:start -->
+- 三号车静态候选 `code-v3-b86c5818` · `candidate_pending_review` · 来源 `test@b86c5818`，部署待核。
+- 匹配方式 `exact_uid` · V3 UID `agv:ros:node:steering_remote`。
+- 跨包迁移 · `trajectory_recorder` → `agv_steering_controller`，车型与维护归属待签审。
+- 发布 `/execution/steering/health`、`/execution/steering_feedback`、`/steering/motor_position`、`/steering/target_transaction`。
+- 订阅 `/execution/steering_cmd`、`/joy`、`/steering/maintenance_command`。维护命令和手柄输入按维护配置启用。
+- 服务端 `/steering/homing`、`/steering/reset_reconnect`。
+- [[00_System/Graph_History/Snapshots/code-v3-b86c5818/V3快照说明|V3 快照说明]] · [[00_System/Graph_History/Changes/code-v1-e8a1b3d__code-v3-b86c5818/_index|V1 → V3 差异汇总]]
+<!-- codex:auto:end -->
+
 ## 关联
 
 - [[../../01_Project_AGV/Layers/底盘与执行抽象层]]

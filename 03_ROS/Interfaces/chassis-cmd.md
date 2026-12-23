@@ -43,3 +43,14 @@ tags: [AGV, ROS, Interface]
 - [[../Packages/chassis_controller]]
 
 - [[../ROS接口目录|返回接口目录]]
+
+## 现行代码事实（V3 候选自动同步区）
+<!-- codex:auto:start -->
+- 三号车静态候选 `code-v3-b86c5818` · `candidate_pending_review` · 来源 `test@b86c5818`，部署待核。
+- 匹配方式 `strong_key` · V3 UID `agv:ros:topic:/chassis/cmd`。
+- 消息类型 `chassis_controller/ChassisCommand` → `agv_interfaces/ChassisCommand`。
+- 发布者 `motion_arbiter`。
+- 订阅者 `execution_supervisor`。
+- 唯一发布权归 `motion_arbiter`，由 `execution_supervisor` 分发驱动、转向和制动命令。
+- [[00_System/Graph_History/Snapshots/code-v3-b86c5818/V3快照说明|V3 快照说明]] · [[00_System/Graph_History/Changes/code-v1-e8a1b3d__code-v3-b86c5818/_index|V1 → V3 差异汇总]]
+<!-- codex:auto:end -->

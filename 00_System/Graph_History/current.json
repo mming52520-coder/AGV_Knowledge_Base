@@ -1,13 +1,46 @@
 {
+  "active_code_anchor": {
+    "branch": "test",
+    "commit": "b86c581815f850c3acc51bd339d61b6c41476543",
+    "commit_date": "2026-12-20",
+    "repo_name": "agv-push-robot-ackerman-new",
+    "scale": {
+      "messages": 52,
+      "packages": 27,
+      "services": 31
+    },
+    "snapshot_status": "candidate_extracted_pending_review",
+    "tree": "b248b9c6c2652e33a08076ebe10e30cee4c1be95",
+    "worktree_clean_for_code": true
+  },
+  "agent_index_path": "00_System/active_code_graph_index.json",
+  "candidate": {
+    "agent_index_path": "00_System/active_code_graph_index.json",
+    "comparison_path": "00_System/Graph_History/Changes/code-v1-e8a1b3d__code-v3-b86c5818",
+    "review": "generated",
+    "snapshot_id": "code-v3-b86c5818",
+    "snapshot_path": "00_System/Graph_History/Snapshots/code-v3-b86c5818",
+    "status": "candidate_pending_review"
+  },
   "candidate_review": "generated",
-  "candidate_snapshot": "code-v2-aef23b8c-wt-03fcd3118087",
-  "candidate_snapshot_path": "00_System/Graph_History/Snapshots/code-v2-aef23b8c-wt-03fcd3118087",
+  "candidate_snapshot": "code-v3-b86c5818",
+  "candidate_snapshot_path": "00_System/Graph_History/Snapshots/code-v3-b86c5818",
   "candidate_status": "candidate_pending_review",
-  "comparison_path": "00_System/Graph_History/Changes/code-v1-e8a1b3d__code-v2-aef23b8c-wt-03fcd3118087",
+  "comparison_path": "00_System/Graph_History/Changes/code-v1-e8a1b3d__code-v3-b86c5818",
   "current_snapshot": "code-v1-e8a1b3d",
   "current_status": "active",
-  "recommendation_status": "candidate_pending_review",
+  "frozen_candidates": [
+    {
+      "comparison_path": "00_System/Graph_History/Changes/code-v1-e8a1b3d__code-v2-aef23b8c-wt-03fcd3118087",
+      "freeze_reason": "Dirty worktree (-wt-) and diverged package topology not present in current test branch ancestry; do not promote to 03_ROS.",
+      "review": "generated",
+      "snapshot_id": "code-v2-aef23b8c-wt-03fcd3118087",
+      "snapshot_path": "00_System/Graph_History/Snapshots/code-v2-aef23b8c-wt-03fcd3118087",
+      "status": "superseded_diverged"
+    }
+  ],
+  "recommendation_status": "v1_active_v3_pending_review",
   "review": "verified",
   "snapshot_path": "00_System/Graph_History/Snapshots/code-v1",
-  "updated": "2026-07-14"
+  "updated": "2026-12-21"
 }
